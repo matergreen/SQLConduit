@@ -43,7 +43,7 @@ jobs:
           - { os: ubuntu-24.04-arm, pkg: linux-aarch64-gcc,  drivers: 'ON',  tests: true,
               cc: gcc,   cxx: g++ }
 
-          - { os: macos-14,         pkg: macos-arm64-clang,  drivers: 'ON',  tests: true,
+          - { os: macos-15,         pkg: macos-arm64-clang,  drivers: 'ON',  tests: true,
               cc: clang, cxx: clang++ }
 
           - { os: windows-latest,   pkg: windows-x86_64-msvc, drivers: 'OFF', tests: true }
@@ -508,7 +508,7 @@ jobs:
 
   integration-macos:
     name: live macOS MySQL + PostgreSQL
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       SQLCONDUIT_TEST_MYSQL_HOST: 127.0.0.1
       SQLCONDUIT_TEST_MYSQL_PORT: 53306

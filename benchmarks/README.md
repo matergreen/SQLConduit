@@ -1,5 +1,20 @@
 # SQLConduit microbenchmarks
 
+The optional Oracle-enabled `sqlconduit_oracle_resources` executable measures materialized
+and cursor reads plus concurrent typed pagination against a live FREEPDB1 database.
+Set `SQLCONDUIT_TEST_ORACLE_PASSWORD` for its dedicated local system test account.
+Run each scenario as a separate process to compare peak RSS:
+
+```sh
+./build/benchmarks/sqlconduit_oracle_resources rows 40000
+./build/benchmarks/sqlconduit_oracle_resources cursor 40000
+./build/benchmarks/sqlconduit_oracle_resources pages 10000 32
+```
+
+It reports process CPU, elapsed time, peak RSS in KiB, validated row counts and sampled async
+pool waiters. See [Oracle validation](../docs/oracle_validation.md) for environment,
+initial measurements and the container runner.
+
 The benchmark executable covers stable library-level paths without requiring a live database:
 
 - pooled connection borrow and return;

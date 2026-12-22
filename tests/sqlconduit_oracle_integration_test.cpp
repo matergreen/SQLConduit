@@ -638,6 +638,19 @@ namespace {
                   "register timeout Oracle driver");
         requireOk(timeoutClient.init(timeoutPath), "init timeout Oracle client");
 
+        const auto committedWrite = g_client.executeAsync(
+            "UPDATE " + f.table + " SET \"qty\"=? WHERE \"name\"=?",
+            Params{std::int64_t{24}, std::string("async-temp-lob")}).get();
+        requireOk(committedWrite.status, "standalone native write");
+        require(committedWrite.mode == sqlconduit::async::ExecutionMode::Native,
+                "standalone write must exercise native commit-on-success");
+        ResultSet externallyVisible;
+        requireOk(timeoutClient.query(
+            "SELECT \"qty\" FROM " + f.table + " WHERE \"name\"=?",
+            Params{std::string("async-temp-lob")}, externallyVisible), "independent-client visibility");
+        require(externallyVisible.rowCount() == 1 && asInt(externallyVisible.rows()[0].at("qty")) == 24,
+                "standalone native write was not committed for another connection");
+
         const auto started = std::chrono::steady_clock::now();
         const auto timed = timeoutClient.queryAsync(
             "SELECT COUNT(*) AS N FROM ALL_OBJECTS A CROSS JOIN ALL_OBJECTS B "
@@ -654,6 +667,25 @@ namespace {
                   "reuse Oracle connection after cancellation");
         require(reuse.rowCount() == 1 && asInt(reuse.rows()[0].at("N")) == 1,
                 "Oracle connection reuse returned the wrong result");
+
+        sqlconduit::common::OperationOptions budget;
+        budget.timeout = std::chrono::milliseconds(100);
+        const auto stopped = g_client.withOptions(budget).queryAsync(
+            "SELECT COUNT(*) AS N FROM ALL_OBJECTS A CROSS JOIN ALL_OBJECTS B "
+            "CROSS JOIN ALL_OBJECTS C").get();
+        require(stopped.status.code == ErrorCode::QueryTimeout,
+                "per-call Oracle deadline did not stop the query");
+        sqlconduit::common::CancellationSource cancellation;
+        budget.timeout = std::chrono::milliseconds(0);
+        budget.cancellation = cancellation.token();
+        auto cancellable = g_client.withOptions(budget).queryAsync(
+            "SELECT COUNT(*) AS N FROM ALL_OBJECTS A CROSS JOIN ALL_OBJECTS B "
+            "CROSS JOIN ALL_OBJECTS C");
+        cancellation.requestCancellation();
+        require(cancellable.get().status.code == ErrorCode::Cancelled,
+                "per-call Oracle cancellation did not resolve");
+        requireOk(g_client.query("SELECT 1 AS N FROM DUAL", reuse),
+                  "pool reuse after per-call deadline and cancellation");
         timeoutClient.shutdown(std::chrono::milliseconds(3000));
         std::remove(timeoutPath.c_str());
     }

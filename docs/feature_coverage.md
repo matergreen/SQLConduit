@@ -1,5 +1,9 @@
 # Feature coverage and evolution plan
 
+Current development changes passed 126 live Oracle/OCI 23.26.4 checks and initial large-result
+and concurrent-page resource measurements. See [Oracle validation](oracle_validation.md).
+This qualification applies to the development changes after v1.2.0.
+
 > [中文版](feature_coverage_zh.md)
 
 This is the current capability map for SQLConduit 1.2. It answers three separate questions:

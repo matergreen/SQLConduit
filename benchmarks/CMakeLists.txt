@@ -1,2 +1,6 @@
 add_executable(sqlconduit_benchmark sqlconduit_benchmark.cpp observer_workload.cpp cache_workload.cpp)
 target_link_libraries(sqlconduit_benchmark PRIVATE sqlconduit_core Threads::Threads)
+if(SQLCONDUIT_ENABLE_ORACLE AND UNIX)
+    add_executable(sqlconduit_oracle_resources oracle_resources.cpp)
+    target_link_libraries(sqlconduit_oracle_resources PRIVATE sqlconduit_oracle Threads::Threads)
+endif()

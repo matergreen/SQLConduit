@@ -64,7 +64,9 @@ inline sqlconduit::common::Status runSqlBuilderCrud(
     auto asyncPage = client.queryPageAsync<SqlBuilderPageRow>(pageQuery, pageOptions).get();
     if (!asyncPage.ok()) return asyncPage.status;
     if (asyncPage.items.size() != 1 || asyncPage.total != 1 || asyncPage.hasNext)
-        return fail("async pagination result/count mismatch");
+        return fail("async pagination result/count mismatch: items=" + std::to_string(asyncPage.items.size())
+                    + " total=" + (asyncPage.total ? std::to_string(*asyncPage.total) : "absent")
+                    + " hasNext=" + std::to_string(asyncPage.hasNext));
     pageOptions.page = 2;
     if (auto status = client.withSession([&](sqlconduit::core::Session &session) {
         auto empty = session.queryPage<SqlBuilderPageRow>(pageQuery, pageOptions);

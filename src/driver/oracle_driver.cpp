@@ -670,7 +670,8 @@ namespace sqlconduit::driver {
             bool stepExecute() {
                 const sword rc = OCIStmtExecute(svc_, stmt_, err_,
                                                 kind_ == Kind::Query ? 0u : 1u,
-                                                0, nullptr, nullptr, OCI_DEFAULT);
+                                                0, nullptr, nullptr,
+                                                kind_ == Kind::Execute ? OCI_COMMIT_ON_SUCCESS : OCI_DEFAULT);
                 if (rc == OCI_STILL_EXECUTING) return false;
                 if (!ociOk(rc)) {
                     finishFailure("execute(async)");
@@ -1132,7 +1133,8 @@ namespace sqlconduit::driver {
         }
 
         const ub4 iters = isQuery ? 0u : 1u;
-        rc = OCIStmtExecute(svc_, stmt, err_, iters, 0, nullptr, nullptr, OCI_DEFAULT);
+        rc = OCIStmtExecute(svc_, stmt, err_, iters, 0, nullptr, nullptr,
+                            !isQuery && !txOpen_ ? OCI_COMMIT_ON_SUCCESS : OCI_DEFAULT);
         if (!ociOk(rc)) return oracleError(err_, common::ErrorCode::QueryError, "execute");
 
         if (returning.present) {
@@ -1540,7 +1542,8 @@ namespace sqlconduit::driver {
             return oracleError(err_, common::ErrorCode::QueryError,
                                "queryAll statement type");
         rc = OCIStmtExecute(svc_, stmt, err_, statementType == OCI_STMT_SELECT ? 0u : 1u,
-                            0, nullptr, nullptr, OCI_DEFAULT);
+                            0, nullptr, nullptr,
+                            statementType != OCI_STMT_SELECT && !txOpen_ ? OCI_COMMIT_ON_SUCCESS : OCI_DEFAULT);
         if (!ociOk(rc))
             return oracleError(err_, common::ErrorCode::QueryError,
                                "queryAll execute");
@@ -1824,7 +1827,8 @@ namespace sqlconduit::driver {
             if (!ociOk(rc)) return oracleError(err_, common::ErrorCode::QueryError, "call bind");
         }
 
-        rc = OCIStmtExecute(svc_, stmt, err_, 1, 0, nullptr, nullptr, OCI_DEFAULT);
+        rc = OCIStmtExecute(svc_, stmt, err_, 1, 0, nullptr, nullptr,
+                            txOpen_ ? OCI_DEFAULT : OCI_COMMIT_ON_SUCCESS);
         if (!ociOk(rc)) return oracleError(err_, common::ErrorCode::QueryError, "call execute");
         ub4 affected = 0;
         if (ociOk(OCIAttrGet(stmt, OCI_HTYPE_STMT, &affected, nullptr, OCI_ATTR_ROW_COUNT, err_)))
@@ -1901,7 +1905,6 @@ namespace sqlconduit::driver {
                 out.outParams.push_back(textValue(
                     outputTypes[i], std::string(output[i].data(), input.lengths[i])));
         }
-        txOpen_ = true;
         return common::Status::OK();
 #else
         (void) sql;
@@ -2385,12 +2388,14 @@ namespace sqlconduit::driver {
         else if (options.isolation == common::IsolationLevel::ReadCommitted)
             sql = "SET TRANSACTION ISOLATION LEVEL READ COMMITTED";
         if (!sql.empty()) {
+            txOpen_ = true;
             std::int64_t ignored = 0;
             common::ResultSet ignoredRs;
             std::vector<std::string> ignoredKeys;
             const auto st = runStatement(sql, common::Params{}, false, ignored, ignoredRs, false,
                                          ignoredKeys, common::RowCallback{}, ignored);
             if (!st.ok()) {
+                txOpen_ = false;
                 auto mapped = st;
                 mapped.code = common::ErrorCode::TxError;
                 return mapped;
@@ -2494,7 +2499,7 @@ namespace sqlconduit::driver {
                                       const common::Params &params,
                                       AsyncQueryCompletion completion) {
 #ifdef SQLCONDUIT_ENABLE_ORACLE
-        if (!completion || !nativeAsync_ || !open_ ||
+        if (!completion || !nativeAsync_ || !open_ || txOpen_ ||
             !oracleAsyncParamsEligible(cfg_, params))
             return false;
         {
@@ -2533,7 +2538,7 @@ namespace sqlconduit::driver {
                                         const common::Params &params,
                                         AsyncExecuteCompletion completion) {
 #ifdef SQLCONDUIT_ENABLE_ORACLE
-        if (!completion || !nativeAsync_ || !open_ ||
+        if (!completion || !nativeAsync_ || !open_ || txOpen_ ||
             !oracleAsyncParamsEligible(cfg_, params))
             return false;
         {

@@ -6,6 +6,19 @@ description.
 
 ## [Unreleased]
 
+### Oracle validation and runtime organization
+
+- Fixed Oracle autocommit outside explicit transactions for ordinary/prepared writes,
+  generated keys, routine calls, multiple results and native asynchronous writes.
+  Routine calls now preserve the caller's explicit transaction state. Native operations
+  defer to the compatibility path while an explicit transaction is active.
+- Added per-call Oracle deadline/cancellation and pool-reuse integration assertions,
+  a pinned ARM64 Oracle validation container recipe, and an opt-in live resource probe.
+- Extracted topology construction, publication, dynamic changes and shutdown into
+  `src/core/database_topology.cpp`. Public signatures and transaction execution remain compatible.
+- Recorded successful current-development Oracle/OCI 23.26.4 validation and initial
+  large-result/concurrent-page resource measurements in `docs/oracle_validation.md`.
+
 ## [1.2.0]
 
 ### Simpler queries and typed pagination

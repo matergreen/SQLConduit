@@ -120,6 +120,7 @@ set(SQLCONDUIT_CORE_SOURCES
     src/core/connection_pool.cpp
     src/core/heartbeat_manager.cpp
     src/core/database_manager.cpp
+    src/core/database_topology.cpp
     src/core/sql_auditor.cpp
     src/core/query_cache.cpp
     src/core/runtime_services.cpp

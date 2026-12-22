@@ -6,6 +6,8 @@ description.
 
 ## [Unreleased]
 
+## [1.2.1]
+
 ### Oracle validation and runtime organization
 
 - Fixed Oracle autocommit outside explicit transactions for ordinary/prepared writes,
@@ -18,6 +20,19 @@ description.
   `src/core/database_topology.cpp`. Public signatures and transaction execution remain compatible.
 - Recorded successful current-development Oracle/OCI 23.26.4 validation and initial
   large-result/concurrent-page resource measurements in `docs/oracle_validation.md`.
+
+### Upgrade notes and validation
+
+- Oracle standalone writes now commit on successful execution and become visible to other
+  connections. Applications requiring multiple writes to commit together must use an explicit
+  Session transaction. Review any application that depended on connection-local uncommitted writes.
+- Rebuild applications with matching headers and libraries. The public 1.x source contract remains
+  supported. Cross-version C++ binary ABI compatibility is not guaranteed.
+- Oracle/OCI 23.26.4 passed 126 live integration checks on ARM64 OrbStack, including native
+  write visibility from an independent Client, pagination, per-call cancellation and pool reuse.
+  The Oracle installed consumer and all 32 Oracle-enabled CTest targets passed.
+- Oracle remains a source-build component. The validation recipe and initial resource measurements
+  are included in the source tree. Measurements describe the documented local workload.
 
 ## [1.2.0]
 

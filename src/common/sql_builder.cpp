@@ -162,7 +162,12 @@ namespace sqlconduit::sql {
                                    common::Params &params, std::string &sql) {
             if (conditions.empty()) return common::Status::OK();
             sql += " WHERE ";
-            return renderCondition(Condition::all(conditions), dialect, params, sql);
+            for (std::size_t i = 0; i < conditions.size(); ++i) {
+                if (i) sql += " AND ";
+                if (const auto status = renderCondition(conditions[i], dialect, params, sql, true);
+                    !status.ok()) return status;
+            }
+            return common::Status::OK();
         }
 
         common::Status validateUniqueFields(const std::vector<FieldValue> &values) {

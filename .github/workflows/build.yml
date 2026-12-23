@@ -69,10 +69,13 @@ jobs:
       - name: Configure CMAKE_PREFIX_PATH (macOS)
         if: runner.os == 'macOS'
         run: |
-          p="$(brew --prefix)"
+          # Keg-only client prefixes must precede the generic prefix, whose
+          # libpq symlink may belong to the separately installed server.
+          p=""
           for formula in mysql@8.4 libpq libpqxx unixodbc; do
-            if d="$(brew --prefix "$formula" 2>/dev/null)"; then p="$p:$d"; fi
+            if d="$(brew --prefix "$formula" 2>/dev/null)"; then p="${p:+$p:}$d"; fi
           done
+          p="$p:$(brew --prefix)"
           echo "CMAKE_PREFIX_PATH=$p" >> "$GITHUB_ENV"
 
       - name: Configure (Linux / macOS)
@@ -105,6 +108,10 @@ jobs:
 
       - name: Build
         run: cmake --build build --config Release -j
+
+      - name: Check macOS PostgreSQL client linkage
+        if: runner.os == 'macOS'
+        run: python3 scripts/validate_macos_postgres_linkage.py build/tests/sqlconduit_postgres_integration_test
 
       - name: Validate JSON and YAML configuration Schema
         if: matrix.pkg == 'linux-x86_64-gcc'
@@ -163,9 +170,9 @@ jobs:
       - name: Diagnose macOS live-driver failure
         if: failure() && runner.os == 'macOS'
         run: |
-          cmake -LA -N build | rg 'PQ.*(DIR|LIBRARY)' || true
+          cmake -LA -N build | grep -E 'PQ.*(DIR|LIBRARY)' || true
           otool -L build/tests/sqlconduit_postgres_integration_test || true
-          lldb --batch -o run -o 'thread backtrace all' -o 'image list' \
+          lldb --batch -o run -k 'thread backtrace all' -k 'image list' \
             -- build/tests/sqlconduit_postgres_integration_test \
             > "$RUNNER_TEMP/postgres-backtrace.log" 2>&1 || true
           cat "$RUNNER_TEMP/postgres-backtrace.log"

@@ -160,6 +160,16 @@ jobs:
         if: runner.os == 'macOS'
         run: ctest --test-dir build --output-on-failure -R 'mysql_integration|postgres_integration'
 
+      - name: Diagnose macOS live-driver failure
+        if: failure() && runner.os == 'macOS'
+        run: |
+          cmake -LA -N build | rg 'PQ.*(DIR|LIBRARY)' || true
+          otool -L build/tests/sqlconduit_postgres_integration_test || true
+          lldb --batch -o run -o 'thread backtrace all' -o 'image list' \
+            -- build/tests/sqlconduit_postgres_integration_test \
+            > "$RUNNER_TEMP/postgres-backtrace.log" 2>&1 || true
+          cat "$RUNNER_TEMP/postgres-backtrace.log"
+
       - name: Stop macOS test databases
         if: always() && runner.os == 'macOS'
         run: |
@@ -179,6 +189,7 @@ jobs:
           path: |
             ${{ runner.temp }}/mysql.log
             ${{ runner.temp }}/postgres.log
+            ${{ runner.temp }}/postgres-backtrace.log
             build/Testing/Temporary/LastTest.log
           if-no-files-found: warn
 

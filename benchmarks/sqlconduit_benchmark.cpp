@@ -162,14 +162,17 @@ namespace {
         const auto measuredOperations = perThread * threadCount;
         for (std::uint64_t repetition = 0; repetition < repetitions; ++repetition) {
             std::atomic<bool> start{false};
+            std::atomic<std::size_t> ready{0};
             std::vector<std::thread> workers;
             workers.reserve(threadCount);
             for (std::size_t thread = 0; thread < threadCount; ++thread) {
                 workers.emplace_back([&] {
+                    ready.fetch_add(1, std::memory_order_release);
                     while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
                     for (std::uint64_t i = 0; i < perThread; ++i) fn();
                 });
             }
+            while (ready.load(std::memory_order_acquire) != threadCount) std::this_thread::yield();
             const auto begin = std::chrono::steady_clock::now();
             start.store(true, std::memory_order_release);
             for (auto &worker: workers) worker.join();
@@ -188,9 +191,14 @@ namespace {
         std::vector<std::vector<double>> samples(threads);
         std::vector<std::thread> workers;
         std::atomic<bool> start{false};
+        std::atomic<std::size_t> ready{0};
+        // Short, staggered runs mostly measure thread startup and changing
+        // contention. Warm each worker and release them together instead.
         for (std::size_t t = 0; t < threads; ++t) {
             samples[t].reserve(samplesPerThread);
             workers.emplace_back([&, t] {
+                for (std::uint64_t i = 0; i < 1000; ++i) fn();
+                ready.fetch_add(1, std::memory_order_release);
                 while (!start.load(std::memory_order_acquire)) std::this_thread::yield();
                 for (std::uint64_t i = 0; i < samplesPerThread; ++i) {
                     const auto begin = std::chrono::steady_clock::now();
@@ -200,6 +208,7 @@ namespace {
                 }
             });
         }
+        while (ready.load(std::memory_order_acquire) != threads) std::this_thread::yield();
         start.store(true, std::memory_order_release);
         for (auto &worker : workers) worker.join();
         std::vector<double> sorted;
@@ -381,7 +390,8 @@ int main(int argc, char **argv) {
         sqlconduit::benchmarks::putCacheEntry(queryCache, "replace", cachedRows);
     }));
 
-    results.push_back(measureLatency("pool_borrow_latency_contended_8t", 2000, 8, [&] {
+    results.push_back(measureLatency("pool_borrow_latency_contended_8t",
+                                     (std::max<std::uint64_t>)(2000, iterations / 8), 8, [&] {
         common::ErrorCode code = common::ErrorCode::Unknown;
         std::string error;
         auto handle = pool->borrow(code, error);

@@ -620,7 +620,14 @@ namespace sqlconduit::driver {
                                              std::move(message)));
             }
 
+            detail::PollingAsyncReactor::Result poll() noexcept {
+                const bool complete = step();
+                using Result = detail::PollingAsyncReactor::Result;
+                return complete ? Result::Complete : immediatelyReady_ ? Result::Ready : Result::Pending;
+            }
+
             bool step() noexcept {
+                immediatelyReady_ = false;
                 try {
                     switch (stage_) {
                         case Stage::Prepare: return stepPrepare();
@@ -663,7 +670,21 @@ namespace sqlconduit::driver {
                     return true;
                 }
                 params_.clear();
+                if (kind_ == Kind::Query) {
+                    // OCI defaults to one prefetched row. Bound read-ahead by both
+                    // row count and memory instead of polling a round trip per row.
+                    ub4 prefetchRows = 256;
+                    ub4 prefetchMemory = 1024 * 1024;
+                    if (!ociOk(OCIAttrSet(stmt_, OCI_HTYPE_STMT, &prefetchRows, 0,
+                                          OCI_ATTR_PREFETCH_ROWS, err_)) ||
+                        !ociOk(OCIAttrSet(stmt_, OCI_HTYPE_STMT, &prefetchMemory, 0,
+                                          OCI_ATTR_PREFETCH_MEMORY, err_))) {
+                        finishFailure("prefetch(async)");
+                        return true;
+                    }
+                }
                 stage_ = Stage::Execute;
+                immediatelyReady_ = true;
                 return false;
             }
 
@@ -707,6 +728,7 @@ namespace sqlconduit::driver {
                     }
                 }
                 stage_ = Stage::Fetch;
+                immediatelyReady_ = true;
                 return false;
             }
 
@@ -729,6 +751,7 @@ namespace sqlconduit::driver {
                     return true;
                 }
                 rows_.addRow(std::move(row));
+                immediatelyReady_ = true;
                 return false;
             }
 
@@ -801,6 +824,7 @@ namespace sqlconduit::driver {
             Stage stage_ = Stage::Prepare;
             sword prepareResult_ = OCI_ERROR;
             bool nonblocking_ = false;
+            bool immediatelyReady_ = false;
             common::ResultSet rows_;
             std::int64_t affected_ = 0;
         };
@@ -2523,7 +2547,7 @@ namespace sqlconduit::driver {
             return false;
         }
         operation->prime();
-        if (!oracleAsyncReactor().enqueue([operation] { return operation->step(); }))
+        if (!oracleAsyncReactor().enqueuePoll([operation] { return operation->poll(); }))
             operation->abort("Oracle native async reactor is shutting down");
         return true;
 #else
@@ -2562,7 +2586,7 @@ namespace sqlconduit::driver {
             return false;
         }
         operation->prime();
-        if (!oracleAsyncReactor().enqueue([operation] { return operation->step(); }))
+        if (!oracleAsyncReactor().enqueuePoll([operation] { return operation->poll(); }))
             operation->abort("Oracle native async reactor is shutting down");
         return true;
 #else

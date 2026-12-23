@@ -104,6 +104,7 @@ set(SQLCONDUIT_CORE_SOURCES
     src/common/pagination.cpp
     src/client_pagination.cpp
     src/client_batches.cpp
+    src/client_keyset.cpp
     src/common/operation_options.cpp
     src/common/pg_types.cpp
     src/common/oracle_types.cpp

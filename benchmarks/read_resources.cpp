@@ -39,7 +39,7 @@ int main(int argc, char **argv) {
         const int rounds = argc > 5 ? std::stoi(argv[5]) : 4;
         const std::string strategy = argc > 6 ? argv[6] : "concurrent";
         require(rows > 0 && rows <= 1000000 && concurrency > 0 && concurrency <= 64 && rounds > 0 && rounds <= 1000, "invalid workload bounds");
-        require(mode == "rows" || mode == "batches" || mode == "pages" || mode == "keyset", "unknown mode");
+        require(mode == "rows" || mode == "batches" || mode == "pages" || mode == "keyset" || mode == "keyset_batches", "unknown mode");
         require(strategy == "concurrent" || strategy == "sequential", "unknown strategy");
 #ifdef SQLCONDUIT_PROBE_MYSQL
         check(client.addDriver(drivers::mysql()));
@@ -96,17 +96,33 @@ int main(int argc, char **argv) {
             }, options);
             check(result.status);
             require(delivered == static_cast<std::uint64_t>(rows), "batch count mismatch");
-        } else if (mode == "keyset") {
+        } else if (mode == "keyset" || mode == "keyset_batches") {
             auto seek = sql::Builder::select(table, dialect).columns({"id","bucket","payload"})
                 .orderBy("bucket").orderBy("id", sql::SortDirection::Descending);
             common::Params key;
             KeysetOptions options;
             options.pageSize = 127;
             std::vector<std::int64_t> seen;
-            do {
+            std::int64_t previousBucket = -1, previousId = -1;
+            const auto consume = [&](const std::vector<ReadProbeRow> &items) {
+                for (const auto &item : items) {
+                    require(item.bucket > previousBucket || (item.bucket == previousBucket && item.id < previousId),
+                            "keyset ordering mismatch");
+                    previousBucket = item.bucket; previousId = item.id;
+                    seen.push_back(item.id);
+                }
+                return true;
+            };
+            if (mode == "keyset_batches") {
+                KeysetBatchOptions traversal;
+                traversal.page = options;
+                auto result = client.queryKeysetBatchesAsync<ReadProbeRow>(seek, consume, traversal).get();
+                check(result.status);
+                require(result.rows == static_cast<std::uint64_t>(rows) && !result.hasNext, "automatic keyset count mismatch");
+            } else do {
                 auto result = client.queryKeysetAsync<ReadProbeRow>(seek, key, options).get();
                 check(result.status);
-                for (const auto &item : result.items) seen.push_back(item.id);
+                consume(result.items);
                 key = std::move(result.nextKey);
                 if (!result.hasNext) break;
             } while (seen.size() <= static_cast<std::size_t>(rows));

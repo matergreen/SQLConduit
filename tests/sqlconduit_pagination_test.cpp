@@ -61,8 +61,12 @@ namespace {
             const auto offset = std::get<std::int64_t>(params[params.size() - (limitFirst ? 1 : 2)]);
             const auto seekOffset = sql.find("\"id\" > ?") != std::string::npos
                 ? std::get<std::int64_t>(params.front()) : offset;
+            if (sql.find("fail_later") != std::string::npos && seekOffset >= 2)
+                return common::Status::error(common::ErrorCode::QueryError, "later page failed");
             rows.setFields({"id", "name"});
-            for (auto id = seekOffset + 1; id <= 5 && id <= seekOffset + limit; ++id) {
+            if (sql.find("empty_keyset") != std::string::npos) return {};
+            const auto start = sql.find("stalled_keyset") != std::string::npos ? 0 : seekOffset;
+            for (auto id = start + 1; id <= 5 && id <= start + limit; ++id) {
                 common::Row row; row.set("id", id);
                 row.set("name", sql.find("bad_mapping") == std::string::npos ? common::Value{std::string("Ada")} : common::Value{nullptr});
                 rows.addRow(std::move(row));
@@ -123,6 +127,81 @@ int main() {
         }
         options.dialect = common::util::Dialect::Postgres;
         Client client; init(client);
+        {
+            auto seek = sql::select<PageUser>(common::util::Dialect::Postgres).orderByAsc(&PageUser::id);
+            KeysetBatchOptions scan; scan.page.pageSize = 2; scan.page.dialect = common::util::Dialect::Postgres;
+            std::vector<std::int64_t> ids;
+            auto consume = [&](const std::vector<PageUser> &items) {
+                for (const auto &item : items) ids.push_back(item.id);
+                return true;
+            };
+            auto all = client.queryKeysetBatches<PageUser>(seek, consume, scan);
+            require(all.ok() && all.rows == 5 && all.batches == 3 && !all.hasNext &&
+                ids == std::vector<std::int64_t>{1,2,3,4,5}, "automatic keyset traversal");
+            auto mutableSeek = seek;
+            all = client.queryKeysetBatches<PageUser>(mutableSeek, [&](const auto &) {
+                mutableSeek.orderByDesc(&PageUser::id); return true;
+            }, scan);
+            require(all.ok() && all.rows == 5, "traversal freezes its Builder against callback mutations");
+            ids.clear();
+            all = await(client.withOptions({}).queryKeysetBatchesAsync<PageUser>(seek, consume, scan));
+            require(all.ok() && all.rows == 5 && ids.size() == 5 && all.mode == async::ExecutionMode::Native,
+                "async keyset traversal on one connection and worker");
+            auto stopped = client.queryKeysetBatches<PageUser>(seek, [](const auto &) { return false; }, scan);
+            require(stopped.ok() && stopped.stoppedEarly && stopped.rows == 2 && stopped.hasNext,
+                "automatic traversal stops after a delivered page");
+            scan.after = stopped.nextKey;
+            auto resumed = client.queryKeysetBatches<PageUser>(seek, [](const auto &) { return true; }, scan);
+            require(resumed.ok() && resumed.rows == 3 && !resumed.hasNext, "automatic keyset resumes from last delivered key");
+            scan.after.clear();
+            auto failed = await(client.queryKeysetBatchesAsync<PageUser>(
+                sql::Builder::select("fail_later").orderBy("id"), consume, scan));
+            require(!failed.ok() && failed.rows == 2 && failed.batches == 1 && failed.nextKey == common::Params{std::int64_t{2}},
+                "later page failure retains prior delivery checkpoint");
+            require(!client.queryKeysetBatches<PageUser>(sql::Builder::select("stalled_keyset").orderBy("id"),
+                consume, scan).ok(), "nonadvancing keyset cannot loop forever");
+            auto empty = client.queryKeysetBatches<PageUser>(sql::Builder::select("empty_keyset").orderBy("id"),
+                [](const auto &) { throw std::runtime_error("empty callback"); return true; }, scan);
+            require(empty.ok() && empty.rows == 0 && empty.batches == 0, "empty traversal does not invoke consumer");
+            require(!client.queryKeysetBatches<PageUser>(seek, {}, scan).ok(), "empty keyset consumer rejected");
+            bool threw = false;
+            try { (void)await(client.queryKeysetBatchesAsync<PageUser>(seek,
+                [](const auto &) -> bool { throw std::runtime_error("scan consumer"); }, scan)); }
+            catch (const std::runtime_error &) { threw = true; }
+            require(threw, "async traversal propagates consumer exception through future");
+            common::CancellationSource cancelScan;
+            scan.operation.cancellation = cancelScan.token();
+            all = await(client.queryKeysetBatchesAsync<PageUser>(seek, [&](const auto &) {
+                cancelScan.requestCancellation(); return true;
+            }, scan));
+            require(all.status.code == common::ErrorCode::Cancelled && all.rows == 2 && all.batches == 1,
+                "cancellation after delivery skips the next page");
+            scan.operation = {};
+            common::OperationOptions expired; expired.deadline = std::chrono::steady_clock::now() - 1ms;
+            const int before = dataCalls;
+            all = client.withOptions(expired).queryKeysetBatches<PageUser>(seek, consume, scan);
+            require(all.status.code == common::ErrorCode::QueryTimeout && dataCalls == before,
+                "operation view budget covers the complete traversal");
+            require(client.withSession([&](core::Session &session) {
+                return session.queryKeysetBatches<PageUser>(seek, [](const auto &) { return true; }, scan).status;
+            }).ok(), "Session automatic traversal reuses its pinned connection");
+            Client movedFrom; init(movedFrom);
+            hold = true;
+            auto pending = movedFrom.queryKeysetBatchesAsync<PageUser>(seek, [](const auto &) { return true; }, scan);
+            waitFor([] { std::lock_guard<std::mutex> lock(tasksMutex); return !tasks.empty(); }, "traversal first page held");
+            Client moved(std::move(movedFrom));
+            flush();
+            require(await(std::move(pending)).rows == 5, "async traversal survives Client move");
+            Client fallbackScan; init(fallbackScan, false);
+            all = await(fallbackScan.queryKeysetBatchesAsync<PageUser>(seek, [](const auto &) { return true; }, scan));
+            require(all.ok() && all.rows == 5 && all.mode == async::ExecutionMode::CompatibilityFallback,
+                "automatic traversal reports fallback accurately");
+            common::OperationOptions nativeOnly; nativeOnly.allowCompatibilityFallback = false;
+            all = await(fallbackScan.withOptions(nativeOnly).queryKeysetBatchesAsync<PageUser>(seek,
+                [](const auto &) { return true; }, scan));
+            require(all.status.code == common::ErrorCode::NotSupported && all.rows == 0,
+                "automatic traversal preserves native-only restrictions");
+        }
         {
             auto seek = sql::select<PageUser>(common::util::Dialect::Postgres).orderByAsc(&PageUser::id);
             KeysetOptions keyset;

@@ -64,13 +64,13 @@ jobs:
       - name: Install dependencies (macOS)
         if: runner.os == 'macOS'
         run: |
-          brew install ninja pkg-config mysql-client libpqxx libpq unixodbc
+          brew install ninja pkg-config mysql@8.4 postgresql@16 libpqxx libpq unixodbc
 
       - name: Configure CMAKE_PREFIX_PATH (macOS)
         if: runner.os == 'macOS'
         run: |
           p="$(brew --prefix)"
-          for formula in mysql-client libpq libpqxx unixodbc; do
+          for formula in mysql@8.4 libpq libpqxx unixodbc; do
             if d="$(brew --prefix "$formula" 2>/dev/null)"; then p="$p:$d"; fi
           done
           echo "CMAKE_PREFIX_PATH=$p" >> "$GITHUB_ENV"
@@ -88,6 +88,7 @@ jobs:
             -DSQLCONDUIT_ENABLE_ODBC=${{ matrix.drivers }} \
             -DSQLCONDUIT_ENABLE_ORACLE=OFF \
             -DSQLCONDUIT_BUILD_TESTS=ON \
+            -DSQLCONDUIT_BUILD_INTEGRATION_TESTS=${{ runner.os == 'macOS' && 'ON' || 'OFF' }} \
             -DSQLCONDUIT_BUILD_BENCHMARKS=ON
 
       - name: Configure (Windows)
@@ -118,6 +119,68 @@ jobs:
         shell: bash
         run: |
           ctest --test-dir build -C Release --output-on-failure -LE integration
+
+      - name: Initialize isolated macOS databases
+        if: runner.os == 'macOS'
+        env:
+          SQLCONDUIT_TEST_MYSQL_HOST: 127.0.0.1
+          SQLCONDUIT_TEST_MYSQL_PORT: 53306
+          SQLCONDUIT_TEST_MYSQL_USER: root
+          SQLCONDUIT_TEST_MYSQL_PASSWORD: SQLConduit-macos-test
+          SQLCONDUIT_TEST_MYSQL_DATABASE: sqlconduit_test
+          SQLCONDUIT_TEST_PG_HOST: 127.0.0.1
+          SQLCONDUIT_TEST_PG_PORT: 55432
+          SQLCONDUIT_TEST_PG_USER: postgres
+          SQLCONDUIT_TEST_PG_PASSWORD: SQLConduit-macos-test
+          SQLCONDUIT_TEST_PG_DATABASE: sqlconduit_test
+        run: |
+          MYSQL_ROOT="$(brew --prefix mysql@8.4)"
+          PG_ROOT="$(brew --prefix postgresql@16)"
+          echo "MYSQL_ROOT=$MYSQL_ROOT" >> "$GITHUB_ENV"
+          echo "PG_ROOT=$PG_ROOT" >> "$GITHUB_ENV"
+          for name in ${!SQLCONDUIT_TEST_@}; do
+            printf '%s=%s\n' "$name" "${!name}" >> "$GITHUB_ENV"
+          done
+          "$PG_ROOT/bin/initdb" -D "$RUNNER_TEMP/pgdata" -U postgres --auth=trust
+          "$PG_ROOT/bin/pg_ctl" -D "$RUNNER_TEMP/pgdata" -l "$RUNNER_TEMP/postgres.log" \
+            -o '-p 55432 -h 127.0.0.1' -w start
+          "$PG_ROOT/bin/createdb" -h 127.0.0.1 -p 55432 -U postgres sqlconduit_test
+          "$MYSQL_ROOT/bin/mysqld" --initialize-insecure --datadir="$RUNNER_TEMP/mysqldata"
+          "$MYSQL_ROOT/bin/mysqld" --datadir="$RUNNER_TEMP/mysqldata" --port=53306 \
+            --bind-address=127.0.0.1 --socket="$RUNNER_TEMP/mysql.sock" \
+            --pid-file="$RUNNER_TEMP/mysql.pid" --log-error="$RUNNER_TEMP/mysql.log" --daemonize
+          for attempt in {1..30}; do
+            if "$MYSQL_ROOT/bin/mysqladmin" --socket="$RUNNER_TEMP/mysql.sock" -uroot ping; then break; fi
+            sleep 2
+          done
+          "$MYSQL_ROOT/bin/mysql" --socket="$RUNNER_TEMP/mysql.sock" -uroot \
+            -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '$SQLCONDUIT_TEST_MYSQL_PASSWORD'; CREATE DATABASE sqlconduit_test;"
+
+      - name: Test macOS live drivers on the build runner
+        if: runner.os == 'macOS'
+        run: ctest --test-dir build --output-on-failure -R 'mysql_integration|postgres_integration'
+
+      - name: Stop macOS test databases
+        if: always() && runner.os == 'macOS'
+        run: |
+          if [ -n "${PG_ROOT:-}" ] && [ -f "$RUNNER_TEMP/pgdata/postmaster.pid" ]; then
+            "$PG_ROOT/bin/pg_ctl" -D "$RUNNER_TEMP/pgdata" -m fast -w stop || true
+          fi
+          if [ -n "${MYSQL_ROOT:-}" ] && [ -f "$RUNNER_TEMP/mysql.pid" ]; then
+            MYSQL_PWD="$SQLCONDUIT_TEST_MYSQL_PASSWORD" "$MYSQL_ROOT/bin/mysqladmin" \
+              --socket="$RUNNER_TEMP/mysql.sock" -uroot shutdown || true
+          fi
+
+      - name: Preserve macOS database logs
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: macos-database-logs
+          path: |
+            ${{ runner.temp }}/mysql.log
+            ${{ runner.temp }}/postgres.log
+            build/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
 
       - name: Run performance baseline
         if: matrix.pkg == 'linux-x86_64-gcc'
@@ -308,13 +371,13 @@ jobs:
           -DSQLCONDUIT_BUILD_TESTS=ON
       - run: >-
           cmake --build build-tsan -j
-          --target sqlconduit_query_cache_test sqlconduit_concurrency_test
+          --target sqlconduit_query_cache_test sqlconduit_concurrency_test sqlconduit_polling_reactor_test
           sqlconduit_query_api_test sqlconduit_pagination_test sqlconduit_batches_test sqlconduit_typed_builder_test sqlconduit_operation_test sqlconduit_client_test
           sqlconduit_diagnostics_test sqlconduit_fault_injection_test sqlconduit_observer_event_test
       - name: Run cache and lifecycle contention tests under TSan
         env:
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
-        run: ctest --test-dir build-tsan --output-on-failure -R 'query_cache|query_api|pagination|batches|typed_builder|operation_test|client_test|concurrency|diagnostics|fault_injection|observer_event'
+        run: ctest --test-dir build-tsan --output-on-failure -R 'query_cache|query_api|pagination|batches|polling_reactor|typed_builder|operation_test|client_test|concurrency|diagnostics|fault_injection|observer_event'
 
   coverage:
     name: core coverage report
@@ -514,63 +577,6 @@ jobs:
           SQLCONDUIT_SOAK_SECONDS: ${{ inputs.soak_seconds }}
         run: ./build-soak/tests/sqlconduit_fault_injection_test
 
-  integration-macos:
-    name: live macOS MySQL + PostgreSQL
-    runs-on: macos-26
-    env:
-      SQLCONDUIT_TEST_MYSQL_HOST: 127.0.0.1
-      SQLCONDUIT_TEST_MYSQL_PORT: 53306
-      SQLCONDUIT_TEST_MYSQL_USER: root
-      SQLCONDUIT_TEST_MYSQL_PASSWORD: SQLConduit-macos-test
-      SQLCONDUIT_TEST_MYSQL_DATABASE: sqlconduit_test
-      SQLCONDUIT_TEST_PG_HOST: 127.0.0.1
-      SQLCONDUIT_TEST_PG_PORT: 55432
-      SQLCONDUIT_TEST_PG_USER: postgres
-      SQLCONDUIT_TEST_PG_PASSWORD: SQLConduit-macos-test
-      SQLCONDUIT_TEST_PG_DATABASE: sqlconduit_test
-    steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - name: Install client SDKs and isolated database servers
-        run: |
-          brew install mysql@8.4 postgresql@16 libpq libpqxx ninja
-          echo "MYSQL_ROOT=$(brew --prefix mysql@8.4)" >> "$GITHUB_ENV"
-          echo "PG_ROOT=$(brew --prefix postgresql@16)" >> "$GITHUB_ENV"
-          echo "CMAKE_PREFIX_PATH=$(brew --prefix mysql@8.4):$(brew --prefix libpq):$(brew --prefix libpqxx)" >> "$GITHUB_ENV"
-      - name: Initialize temporary databases
-        run: |
-          "$PG_ROOT/bin/initdb" -D "$RUNNER_TEMP/pgdata" -U postgres --auth=trust
-          "$PG_ROOT/bin/pg_ctl" -D "$RUNNER_TEMP/pgdata" -l "$RUNNER_TEMP/postgres.log" \
-            -o '-p 55432 -h 127.0.0.1' -w start
-          "$PG_ROOT/bin/createdb" -h 127.0.0.1 -p 55432 -U postgres sqlconduit_test
-          "$MYSQL_ROOT/bin/mysqld" --initialize-insecure --datadir="$RUNNER_TEMP/mysqldata"
-          "$MYSQL_ROOT/bin/mysqld" --datadir="$RUNNER_TEMP/mysqldata" --port=53306 \
-            --bind-address=127.0.0.1 --socket="$RUNNER_TEMP/mysql.sock" \
-            --pid-file="$RUNNER_TEMP/mysql.pid" --log-error="$RUNNER_TEMP/mysql.log" --daemonize
-          for attempt in {1..30}; do
-            if "$MYSQL_ROOT/bin/mysqladmin" --socket="$RUNNER_TEMP/mysql.sock" -uroot ping; then break; fi
-            sleep 2
-          done
-          "$MYSQL_ROOT/bin/mysql" --socket="$RUNNER_TEMP/mysql.sock" -uroot \
-            -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '$SQLCONDUIT_TEST_MYSQL_PASSWORD'; CREATE DATABASE sqlconduit_test;"
-      - name: Run live driver suites
-        run: |
-          cmake -S . -B build-macos-live -G Ninja -DCMAKE_BUILD_TYPE=Release \
-            -DSQLCONDUIT_ENABLE_MYSQL=ON -DSQLCONDUIT_ENABLE_POSTGRES=ON \
-            -DSQLCONDUIT_BUILD_TESTS=ON -DSQLCONDUIT_BUILD_INTEGRATION_TESTS=ON
-          cmake --build build-macos-live -j2 --target sqlconduit_mysql_integration_test sqlconduit_postgres_integration_test
-          ctest --test-dir build-macos-live --output-on-failure -R 'mysql_integration|postgres_integration'
-      - name: Preserve database startup logs
-        if: failure()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: macos-database-logs
-          path: |
-            ${{ runner.temp }}/mysql.log
-            ${{ runner.temp }}/postgres.log
-
   integration-windows:
     name: live Windows Microsoft ODBC + LocalDB
     runs-on: windows-2022
@@ -718,7 +724,7 @@ jobs:
 
   release:
     name: publish release
-    needs: [build, sanitizers, concurrency-sanitizer, coverage, integration-open-source, integration-sqlserver, integration-windows, integration-macos, performance, observability, conan]
+    needs: [build, sanitizers, concurrency-sanitizer, coverage, integration-open-source, integration-sqlserver, integration-windows, performance, observability, conan]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:

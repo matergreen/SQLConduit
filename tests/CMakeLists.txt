@@ -1,4 +1,9 @@
 add_executable(sqlconduit_core_test sqlconduit_core_test.cpp)
+add_executable(sqlconduit_polling_reactor_test sqlconduit_polling_reactor_test.cpp)
+target_link_libraries(sqlconduit_polling_reactor_test PRIVATE Threads::Threads)
+target_compile_features(sqlconduit_polling_reactor_test PRIVATE cxx_std_17)
+add_test(NAME sqlconduit_polling_reactor_test COMMAND sqlconduit_polling_reactor_test)
+set_tests_properties(sqlconduit_polling_reactor_test PROPERTIES LABELS "async;concurrency" TIMEOUT 30)
 target_link_libraries(sqlconduit_core_test PRIVATE sqlconduit_core)
 target_compile_definitions(sqlconduit_core_test PRIVATE SQLCONDUIT_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
 

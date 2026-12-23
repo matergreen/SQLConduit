@@ -33,6 +33,17 @@ vector 引用仅在当前回调内有效。游标关闭前占用连接，不应�
 关闭失败作为返回错误。超时/取消在读取及回调之间检查，不能保证立即打断同步驱动调用。
 本次提供同步分批 API，不提供异步分批回调。
 
+```cpp
+auto consume = [](const std::vector<User> &users) { /* 处理实体 */ return true; };
+auto named = client.queryBatchesNamed<User>(
+    "SELECT id, name FROM users WHERE id>=:start ORDER BY id", {{"start", 1}}, consume, options);
+auto built = sqlconduit::sql::select<User>(sqlconduit::Dialect::Postgres).orderByAsc(&User::id).build();
+auto mapped = client.queryBatches<User>(built, consume, options); // 也接受 Statement
+auto status = client.withSession([&](sqlconduit::core::Session &session) {
+    return session.queryBatches<User>(built, consume, options).status;
+});
+```
+
 ## Keyset 续页
 
 ```cpp
@@ -65,6 +76,38 @@ buildKeyset(after) 可生成 PageQuery，供检查或通过原有分页接口执
 更改筛选条件、排序、租户或排序规则后不可复用旧 key。key 是普通绑定值，外部令牌的校验及
 访问控制由应用负责。Keyset 不提供总数和任意页码跳转，避免深 OFFSET，但不自动创建跨请求快照。
 并发修改排序字段仍可能遗漏或重复；一致快照需使用 Session 事务和合适的隔离级别。
+
+## 自动遍历 Keyset
+
+```cpp
+sqlconduit::KeysetBatchOptions scan;
+scan.page.pageSize = 256;
+scan.operation.timeout = std::chrono::seconds(30); // 整次遍历预算，包含回调耗时
+auto consume = [](const std::vector<User> &users) {
+    for (const auto &user : users) { /* 处理实体 */ }
+    return true; // false 表示本页处理完成后停止，不再提交下一页
+};
+auto result = client.queryKeysetBatches<User>(query, consume, scan);
+if (!result.ok()) return result.status;
+// result.rows / batches / stoppedEarly / hasNext / nextKey / mode
+
+auto future = client.queryKeysetBatchesAsync<User>(query, consume, scan);
+auto asynchronous = future.get(); // 在回调之外等待
+scan.after = result.nextKey; // 续读提前停止的遍历时，传入上次成功交付的 key
+```
+
+Client 提供同步/异步，Session 提供同步接口；支持普通/类型化 Builder 和 withOptions。
+两种形式都保存 Builder 快照，回调修改外部 Builder 不会改变后续查询。
+空回调或无效计划不会执行 SQL，空结果不调用回调。rows、batches、nextKey 记录成功交付的页，
+包括回调返回 false 的当前页；后续查询/映射失败时保留这个断点。必须先检查 status，再解释
+hasNext；已完成回调的业务效果不会自动撤销。重复或缺失续页 key 会报错，防止死循环。
+前述唯一排序、非 NULL 等规则仍然适用。
+
+异步接口逐页串联完成回调，拥有 Builder/回调副本并保留数据源，不捕获 Client，不等待 future，
+不增加等待线程；页面按顺序交付。异步回调运行于完成工作线程，宜快速返回，慢任务可交给应用队列。
+两种接口只保留当前页与映射缓冲，vector 引用仅在当前回调内有效。Client 每页查询后归还连接，
+Session 则持续固定原连接。提交查询及调用回调前后检查同一超时/取消预算；停止、失败、取消后
+不会继续发下一页。用户回调异常同步向上传播，异步通过 future 抛出；mode 汇总各页执行模式。
 
 ## 分页执行策略
 
@@ -101,6 +144,7 @@ python3 scripts/read_probe_config.py /tmp/probe.json postgres
 build/benchmarks/sqlconduit_read_resources /tmp/probe.json rows 10000
 build/benchmarks/sqlconduit_read_resources /tmp/probe.json batches 10000
 build/benchmarks/sqlconduit_read_resources /tmp/probe.json keyset 10000
+build/benchmarks/sqlconduit_read_resources /tmp/probe.json keyset_batches 10000
 build/benchmarks/sqlconduit_read_resources /tmp/probe.json pages 10000 32 4 sequential
 ```
 

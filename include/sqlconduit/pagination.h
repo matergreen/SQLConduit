@@ -3,6 +3,7 @@
 
 #include "sqlconduit/sql_builder.h"
 #include "sqlconduit/async/async_types.h"
+#include "sqlconduit/common/operation_options.h"
 #include <optional>
 
 namespace sqlconduit {
@@ -21,6 +22,21 @@ namespace sqlconduit {
     struct KeysetOptions {
         std::int64_t pageSize = 20;
         common::util::Dialect dialect = common::util::Dialect::Auto;
+    };
+
+    struct KeysetBatchOptions {
+        KeysetOptions page;
+        common::Params after;
+        common::OperationOptions operation;
+    };
+
+    struct KeysetBatchResult {
+        common::Status status;
+        std::uint64_t rows = 0, batches = 0;
+        bool stoppedEarly = false, hasNext = false;
+        common::Params nextKey;
+        async::ExecutionMode mode = async::ExecutionMode::CompatibilityFallback;
+        [[nodiscard]] bool ok() const { return status.ok(); }
     };
 
     template<class T> struct KeysetResult {

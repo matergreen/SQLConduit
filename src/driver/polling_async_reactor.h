@@ -15,6 +15,8 @@ namespace sqlconduit::driver::detail {
     class PollingAsyncReactor final {
     public:
         using Step = std::function<bool()>;
+        enum class Result { Complete, Pending, Ready };
+        using PollStep = std::function<Result()>;
 
         explicit PollingAsyncReactor(const std::size_t workers = 2) {
             const auto count = workers == 0 ? std::size_t{1} : workers;
@@ -38,6 +40,13 @@ namespace sqlconduit::driver::detail {
 
         bool enqueue(Step step) {
             if (!step) return false;
+            return enqueuePoll([step = std::move(step)] {
+                return step() ? Result::Complete : Result::Pending;
+            });
+        }
+
+        bool enqueuePoll(PollStep step) {
+            if (!step) return false;
             {
                 std::lock_guard<std::mutex> lock(mutex_);
                 if (stopping_) return false;
@@ -50,7 +59,7 @@ namespace sqlconduit::driver::detail {
     private:
         void run() {
             for (;;) {
-                Step step;
+                PollStep step;
                 {
                     std::unique_lock<std::mutex> lock(mutex_);
                     ready_.wait(lock, [this] { return stopping_ || !tasks_.empty(); });
@@ -59,28 +68,33 @@ namespace sqlconduit::driver::detail {
                     tasks_.pop_front();
                 }
 
-                bool complete = true;
+                Result result = Result::Complete;
                 try {
-                    complete = step();
+                    result = step();
                 } catch (...) {
-                    complete = true;
+                    result = Result::Complete;
                 }
 
-                if (!complete) {
+                if (result != Result::Complete) {
                     {
                         std::lock_guard<std::mutex> lock(mutex_);
                         if (!stopping_) tasks_.push_back(std::move(step));
                     }
-                    std::unique_lock<std::mutex> lock(mutex_);
-                    ready_.wait_for(lock, std::chrono::milliseconds(1),
-                                    [this] { return stopping_; });
+                    // Progress yields to the queue without charging a polling delay.
+                    // Only a vendor operation that is not ready needs backoff.
+                    ready_.notify_one();
+                    if (result == Result::Pending) {
+                        std::unique_lock<std::mutex> lock(mutex_);
+                        ready_.wait_for(lock, std::chrono::milliseconds(1),
+                                        [this] { return stopping_; });
+                    }
                 }
             }
         }
 
         std::mutex mutex_;
         std::condition_variable ready_;
-        std::deque<Step> tasks_;
+        std::deque<PollStep> tasks_;
         bool stopping_ = false;
         std::vector<std::thread> workers_;
     };

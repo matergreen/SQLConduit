@@ -39,6 +39,8 @@ These are the preferred entry points for application code:
   results, structured page plans and Client/Session typed pagination helpers.
 - `sqlconduit/query_batches.h` (since 1.3): typed Client/Session cursor batches, BatchOptions
   and BatchReadResult; pagination adds KeysetOptions/KeysetResult and PageExecution.
+  KeysetBatchOptions/KeysetBatchResult and queryKeysetBatches/Async add automatic page traversal
+  with partial-delivery checkpoints and one shared operation budget.
 
 Existing names, signatures, enum numeric values, and documented behavior in this group will not be
 changed incompatibly within 1.x. New overloads and fields may be added when existing source

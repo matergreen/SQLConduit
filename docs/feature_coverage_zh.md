@@ -2,6 +2,7 @@
 
 1.3 开发新增[类型化分批读取、Keyset 续页与分页执行策略](read_api_1.3_zh.md)，
 配套共享实库用例和可重复的读取/并发资源探针。
+另有共享预算、可提前停止及断点续读的自动 Keyset 同步/异步遍历。
 四驱动本次实测结果见[验收记录](read_validation_1.3.md)。
 
 当前开发改动已通过 Oracle/OCI 23.26.4 的 126 项实库检查，并完成大结果与并发分页资源测量，
@@ -104,7 +105,7 @@ CHANGELOG 为准，每个发布版本都应复核本文。
 | 游标 | 非缓冲 | 服务端 | 原生 ODBC | OCI 前向 |
 | Native async query/execute | 部分合格路径 | 合格叶子路径 | 能力门控轮询；FreeTDS fallback | 合格 OCI nonblocking 路径 |
 | Future fallback | 已验证 | 已验证 | 已验证 | 已验证 |
-| 实库发布验证 | 自动 | 自动 | Linux 上 FreeTDS 与 Microsoft ODBC Driver 18 自动；Windows 编译/单测 | OCI 环境手工验证 |
+| 实库发布验证 | 自动，含 macOS | 自动，含 macOS | Linux FreeTDS/Driver 18；Windows LocalDB 2022/Microsoft ODBC 实库门禁 | OCI 环境手工验证 |
 
 1.0.0 发布验证通过 MySQL 8.4.11（181 项）、PostgreSQL 18.6（321 项）、
 SQL Server 2022 + unixODBC/FreeTDS（79 项），以及 Oracle Database Free + OCI 23.26.3
@@ -125,7 +126,7 @@ Driver 18 native 轮询（123 项），以及 Oracle Database Free + OCI native/
 - MySQL native async 在 Oracle MySQL 与兼容 MariaDB 客户端版本间的差异；
 - ODBC Unicode、参数数组和取消在 FreeTDS/Microsoft ODBC Driver 上的差异；
 - Oracle LOB、隐式结果、Array DML fallback 和 OCI 客户端版本组合；
-- macOS/Windows 实库 smoke，补足现有编译和单测覆盖；
+- 持续扩展已通过的 macOS MySQL/PostgreSQL、Windows LocalDB/Microsoft ODBC 实库组合；
 - Benchmark 历史、方差控制和跨版本性能回归阈值。
 
 ## 后续 1.x 迭代方向
@@ -174,7 +175,7 @@ Windows LocalDB 与 macOS 实库任务属于候选版本需要运行的门禁，
 
 ### D — SQL 构造与观测
 
-- 通过新增方言扩展对象支持分页、生成键、Upsert 和锁；可移植 Builder 不静默猜方言；
+- 分页与 Keyset 已在 1.2/1.3 实现；后续通过方言扩展对象支持生成键、Upsert 和锁；可移植 Builder 不静默猜方言；
 - 只有在参数顺序和标识符安全可机械验证时，才新增 JOIN/表达式组合；原始 SQL 始终保留；
 - 在现有 Observer event 上增加可选 tracing/export adapter，例如 OpenTelemetry；现有指标名和
   稳定标签不改变；

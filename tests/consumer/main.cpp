@@ -41,6 +41,10 @@ int main() {
 
     sqlconduit::Client client;
     const auto seek = sqlconduit::sql::select<ConsumerEntity>().orderByAsc(&ConsumerEntity::id);
+    if (client.queryKeysetBatches<ConsumerEntity>(seek, [](const auto &) { return true; }).status.code !=
+            sqlconduit::common::ErrorCode::NotInitialized ||
+        client.queryKeysetBatchesAsync<ConsumerEntity>(seek, [](const auto &) { return true; }).get().status.code !=
+            sqlconduit::common::ErrorCode::NotInitialized) return 1;
     if (client.queryKeyset<ConsumerEntity>(seek).status.code != sqlconduit::common::ErrorCode::NotInitialized ||
         client.queryKeysetAsync<ConsumerEntity>(seek).get().status.code != sqlconduit::common::ErrorCode::NotInitialized ||
         client.queryBatches<ConsumerEntity>("SELECT id, name FROM consumer_probe", {},

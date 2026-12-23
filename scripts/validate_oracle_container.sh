@@ -27,6 +27,7 @@ for count in 10000 40000; do
   done
 done
 "$build/benchmarks/sqlconduit_read_resources" "$build/oracle.json" keyset 10000
+"$build/benchmarks/sqlconduit_read_resources" "$build/oracle.json" keyset_batches 10000
 for strategy in concurrent sequential; do
   "$build/benchmarks/sqlconduit_read_resources" "$build/oracle.json" pages 10000 32 4 "$strategy"
 done

@@ -48,6 +48,28 @@ inline sqlconduit::common::Status runReadConveniences(
     auto empty = client.queryKeyset<SqlBuilderPageRow>(query, after, keys);
     if (!empty.ok()) return empty.status;
     if (!empty.items.empty() || empty.hasNext || !empty.nextKey.empty()) return fail("keyset exhausted page mismatch");
+    KeysetBatchOptions traversal;
+    traversal.page = keys;
+    for (bool asynchronous : {false, true}) {
+        std::vector<std::string> names;
+        const std::function<bool(const std::vector<SqlBuilderPageRow> &)> consume = [&](const auto &items) {
+            for (const auto &item : items) names.push_back(item.name);
+            return true;
+        };
+        auto result = asynchronous ? client.queryKeysetBatchesAsync<SqlBuilderPageRow>(query, consume, traversal).get()
+                                   : client.queryKeysetBatches<SqlBuilderPageRow>(query, consume, traversal);
+        if (!result.ok()) return result.status;
+        if (result.rows != 3 || result.batches != 3 || result.hasNext || names != expected)
+            return fail("automatic keyset traversal mismatch");
+    }
+    auto stopped = client.queryKeysetBatches<SqlBuilderPageRow>(query, [](const auto &) { return false; }, traversal);
+    if (!stopped.ok()) return stopped.status;
+    if (!stopped.stoppedEarly || stopped.rows != 1 || !stopped.hasNext) return fail("automatic keyset early stop mismatch");
+    traversal.after = stopped.nextKey;
+    auto resumed = client.queryKeysetBatches<SqlBuilderPageRow>(query, [](const auto &) { return true; }, traversal);
+    if (!resumed.ok()) return resumed.status;
+    if (resumed.rows != 2 || resumed.hasNext) return fail("automatic keyset resume mismatch");
+    traversal.after.clear();
     BatchOptions batches;
     batches.batchSize = 2;
     std::vector<std::size_t> sizes;
@@ -62,6 +84,9 @@ inline sqlconduit::common::Status runReadConveniences(
     auto sessionStatus = client.withSession([&](core::Session &session) {
         auto page = session.queryKeyset<SqlBuilderPageRow>(query, {}, keys);
         if (!page.ok()) return page.status;
+        auto scanned = session.queryKeysetBatches<SqlBuilderPageRow>(query, [](const auto &) { return true; }, traversal);
+        if (!scanned.ok()) return scanned.status;
+        if (scanned.rows != 3) return fail("Session automatic keyset count mismatch");
         return session.queryBatches<SqlBuilderPageRow>(query.build(), [](const auto &) { return true; }, batches).status;
     });
     if (!sessionStatus.ok()) return sessionStatus;

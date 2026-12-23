@@ -22,6 +22,7 @@ for driver in mysql postgres odbc; do
     done
   done
   "$build/benchmarks/sqlconduit_read_resources" "$build/$driver.json" keyset 10000
+  "$build/benchmarks/sqlconduit_read_resources" "$build/$driver.json" keyset_batches 10000
   for strategy in concurrent sequential; do
     "$build/benchmarks/sqlconduit_read_resources" "$build/$driver.json" pages 10000 32 4 "$strategy"
   done

@@ -1,6 +1,7 @@
 # Feature coverage and evolution plan
 
 1.3 development adds [typed batches, Keyset continuation and page execution policies](read_api_1.3.md),
+including automatic sync/async Keyset traversal with one shared budget,
 with shared live-driver cases and a reproducible read/concurrency resource probe.
 The four-driver [local validation record](read_validation_1.3.md) covers these development changes.
 
@@ -114,7 +115,7 @@ See [Direct query results](query_api.md); these additions require 1.2 or later.
 | Cursor | Unbuffered | Server-side | Native ODBC | Forward-only OCI |
 | Native async query/execute | Partial eligible paths | Eligible leaf paths | Runtime-gated polling; FreeTDS fallback | Eligible OCI nonblocking paths |
 | Future API fallback | Validated | Validated | Validated | Validated |
-| Live release validation | Automated | Automated | Automated on Linux with FreeTDS and Microsoft ODBC Driver 18; Windows compile/test | Manual OCI-equipped runner |
+| Live release validation | Automated, including macOS | Automated, including macOS | Linux FreeTDS/Microsoft ODBC Driver 18; Windows LocalDB 2022/Microsoft ODBC live gate | Manual OCI-equipped runner |
 
 The 1.0.0 release validation completed MySQL 8.4.11 (181 checks), PostgreSQL 18.6 (321 checks), SQL
 Server 2022 through unixODBC/FreeTDS (79 checks), and Oracle Database Free with OCI 23.26.3
@@ -196,8 +197,8 @@ for its exact tagged commit; Oracle validation remains a separate manual boundar
 
 ### Priority D — SQL construction and observability
 
-- Evolve SQL Builder through additive dialect extension objects for pagination, generated keys,
-  upsert, and locking. The portable builder will not silently guess vendor dialects.
+- Pagination and Keyset are implemented in 1.2/1.3. Extend generated keys, upsert and locking
+  through additive dialect objects. The portable builder will not silently guess vendor dialects.
 - Evaluate additive join/expression composition only if parameter order and identifier safety remain
   mechanically verifiable; raw SQL remains supported.
 - Add optional tracing/export adapters (for example OpenTelemetry) around existing observer events;

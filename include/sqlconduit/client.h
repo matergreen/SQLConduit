@@ -457,6 +457,10 @@ namespace sqlconduit {
         template<class T> [[nodiscard]] KeysetResult<T> queryKeyset(const sql::TypedBuilder<T> &, const common::Params &after = {}, const KeysetOptions & = {}) const;
         template<class T> [[nodiscard]] std::future<KeysetResult<T>> queryKeysetAsync(const sql::Builder &, const common::Params &after = {}, const KeysetOptions & = {}) const;
         template<class T> [[nodiscard]] std::future<KeysetResult<T>> queryKeysetAsync(const sql::TypedBuilder<T> &, const common::Params &after = {}, const KeysetOptions & = {}) const;
+        template<class T> [[nodiscard]] KeysetBatchResult queryKeysetBatches(const sql::Builder &, const std::function<bool(const std::vector<T> &)> &, const KeysetBatchOptions & = {}) const;
+        template<class T> [[nodiscard]] KeysetBatchResult queryKeysetBatches(const sql::TypedBuilder<T> &, const std::function<bool(const std::vector<T> &)> &, const KeysetBatchOptions & = {}) const;
+        template<class T> [[nodiscard]] std::future<KeysetBatchResult> queryKeysetBatchesAsync(const sql::Builder &, const std::function<bool(const std::vector<T> &)> &, const KeysetBatchOptions & = {}) const;
+        template<class T> [[nodiscard]] std::future<KeysetBatchResult> queryKeysetBatchesAsync(const sql::TypedBuilder<T> &, const std::function<bool(const std::vector<T> &)> &, const KeysetBatchOptions & = {}) const;
 
         template<class T> [[nodiscard]] BatchReadResult queryBatches(const std::string &, const common::Params &, const std::function<bool(const std::vector<T> &)> &, const BatchOptions & = {}) const;
         template<class T> [[nodiscard]] BatchReadResult queryBatches(const sql::Statement &, const std::function<bool(const std::vector<T> &)> &, const BatchOptions & = {}) const;
@@ -464,6 +468,11 @@ namespace sqlconduit {
         template<class T> [[nodiscard]] BatchReadResult queryBatchesNamed(const std::string &, const common::NamedParams &, const std::function<bool(const std::vector<T> &)> &, const BatchOptions & = {}) const;
 
     private:
+        using KeysetPlan = std::function<sql::PageQuery(const common::Params &)>;
+        KeysetBatchResult queryKeysetBatchesRaw(const KeysetPlan &, const KeysetBatchOptions &,
+            const std::function<common::Status(const common::ResultSet &, bool &)> &) const;
+        std::future<KeysetBatchResult> queryKeysetBatchesRawAsync(KeysetPlan, KeysetBatchOptions,
+            std::function<common::Status(const common::ResultSet &, bool &)>) const;
         using BatchConsumer = std::function<common::Status(const common::ResultSet &, bool &)>;
         BatchReadResult queryBatchesRaw(const sql::Statement &, const BatchOptions &, const BatchConsumer &) const;
         using PageDispatcher = std::function<void(const sql::Statement &, std::function<void(async::QueryResult)>)>;

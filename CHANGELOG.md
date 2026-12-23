@@ -24,6 +24,14 @@ refactoring are retained alongside the new read APIs. This section does not itse
 
 ### 1.3: bounded reads and pagination
 
+- Added automatic `queryKeysetBatches<T>` traversal for Client/Session and completion-chained
+  Client `queryKeysetBatchesAsync<T>`, with ordered callbacks, early stop, resumable checkpoints
+  and one budget across the traversal. No waiting thread or whole-result accumulation is used.
+- Removed Oracle's per-row polling delay for ready data and added bounded OCI query prefetch
+  (up to 256 rows / 1 MiB). Pending OCI calls still back off; cancellation and native mode remain.
+- Combined macOS build/package and live database validation on one runner, sharing the build
+  and SDK installation while retaining the release gate and database cleanup.
+
 - Added typed Client/Session `queryBatches<T>` with named/builder overloads, bounded mapping,
   early stop, row/batch counts and exception-safe cursor cleanup.
 - Added sync/async Keyset pagination over ordinary/member-pointer Builders, mixed-direction

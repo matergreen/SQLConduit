@@ -102,6 +102,8 @@ namespace sqlconduit {
             template<class T> [[nodiscard]] BatchReadResult queryBatches(const sql::BuildResult &, const std::function<bool(const std::vector<T> &)> &, const BatchOptions & = {}) const;
             template<class T> [[nodiscard]] BatchReadResult queryBatchesNamed(const std::string &, const common::NamedParams &, const std::function<bool(const std::vector<T> &)> &, const BatchOptions & = {}) const;
             template<class T> [[nodiscard]] KeysetResult<T> queryKeyset(const sql::TypedBuilder<T> &, const common::Params &after = {}, const KeysetOptions & = {}) const;
+            template<class T> [[nodiscard]] KeysetBatchResult queryKeysetBatches(const sql::Builder &, const std::function<bool(const std::vector<T> &)> &, const KeysetBatchOptions & = {}) const;
+            template<class T> [[nodiscard]] KeysetBatchResult queryKeysetBatches(const sql::TypedBuilder<T> &, const std::function<bool(const std::vector<T> &)> &, const KeysetBatchOptions & = {}) const;
             [[nodiscard]] common::QueryResult query(const std::string &sql, const common::Params &params = {}) const;
             [[nodiscard]] common::QueryResult queryNamed(const std::string &sql, const common::NamedParams &params = {}) const;
             [[nodiscard]] common::ExecuteResult executeNamed(const std::string &sql, const common::NamedParams &params = {}) const;
@@ -210,6 +212,8 @@ namespace sqlconduit {
             [[nodiscard]] const std::string &driverType() const { return driverType_; }
 
         private:
+            KeysetBatchResult queryKeysetBatchesRaw(const std::function<sql::PageQuery(const common::Params &)> &,
+                const KeysetBatchOptions &, const std::function<common::Status(const common::ResultSet &, bool &)> &) const;
             sqlconduit::detail::PageRows queryPageRaw(const sql::PageQuery &, const PageOptions &) const;
             BatchReadResult queryBatchesRaw(const sql::Statement &, const BatchOptions &,
                 const std::function<common::Status(const common::ResultSet &, bool &)> &) const;

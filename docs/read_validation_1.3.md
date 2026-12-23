@@ -4,10 +4,14 @@ This records local validation of the 1.3 working tree, not a release qualificati
 supported operating system/client version. Usage and reproduction are in
 [read APIs](read_api_1.3.md) / [中文](read_api_1.3_zh.md).
 
+The [Oracle follow-up](#oracle-latency-fix-and-automatic-traversal-follow-up) records the current
+optimization results; the earlier resource/latency tables are retained as the original baseline.
+
 The cancelled 1.2.1 changes are included in 1.3.0. After updating the version, Schema and package
 contracts, the strict Core build, all 32 Core tests and installed Core consumer passed again.
-Workflow YAML/actionlint checks and all seven benchmark-gate tests passed. Windows LocalDB setup
-and the complete remote workflow still require validation after pushing the updated workflow.
+Workflow YAML/actionlint checks and all seven benchmark-gate tests passed. Commit `91f6e10` passed
+the Windows LocalDB 2022/Microsoft ODBC and macOS MySQL/PostgreSQL live CI lanes. The subsequently
+consolidated macOS build/live job and new automatic traversal still need remote validation after pushing.
 
 ## Environment and correctness
 
@@ -66,4 +70,36 @@ Keyset-versus-deep-OFFSET comparison.
 Latency is observed completion latency with 1 ms polling; sampled waiters may miss brief peaks.
 Parameterized MySQL and FreeTDS fallback modes are expected capability boundaries. Sequential
 execution reduces simultaneously submitted pool work; it is not a promise of lower RSS or latency.
-The tests ran locally; the remote Windows/macOS Actions matrix has not been executed by this task.
+These resource probes ran locally; they are separate from the remote build/live CI lanes.
+
+## Oracle latency fix and automatic traversal follow-up
+
+Profiling the state-machine structure identified two avoidable costs: every successfully fetched
+row was requeued with a polling sleep, and OCI's default one-row prefetch caused repeated network
+round trips. Ready transitions now yield immediately to the FIFO queue; only `OCI_STILL_EXECUTING`
+backs off. Native query statements request bounded prefetch (256 rows and 1 MiB). LOB capability
+boundaries, nonblocking execution and cancellation semantics remain unchanged.
+See [Oracle prefetch semantics](https://docs.oracle.com/en/database/oracle/oracle-database/21/lnoci/using-sql_statements-in-oci.html).
+
+The same pinned OCI container and workload passed all **34 Oracle-enabled CTest targets**, including
+automatic sync/async traversal, resume/early stop, cancellation, LOB and connection reuse cases.
+The three-driver Ubuntu runner passed all **36 targets** and its installed consumers.
+The updated Core build has **33 tests**. Targeted ASan/UBSan and TSan cover automatic traversal,
+cursor batches and reactor readiness/fairness. The documentation website builds successfully.
+
+| Oracle workload | Before | After (latest run) |
+| --- | ---: | ---: |
+| Manual Keyset, 10k rows / 127-row pages | 43,645 ms | 400 ms |
+| 32 concurrent pages × 4, concurrent data/COUNT elapsed | 29,224 ms | 755 ms |
+| Concurrent data/COUNT observed p95 / p99 | 7,263.91 / 7,344.78 ms | 213.60 / 234.95 ms |
+| Sequential data/COUNT observed p95 / p99 | 7,222.59 / 7,255.44 ms | 201.44 / 208.73 ms |
+| Concurrent / sequential sampled waiters | 60 / 28 | 60 / 28 |
+
+These are before/after local observations, not cross-host guarantees. The earlier tables are
+retained as the original baseline. Follow-up Oracle native page results still reported 128 native
+and zero fallback traversals of the page API per policy. Process RSS remained about 34–41 MiB.
+
+Automatic `queryKeysetBatchesAsync` also verified 10,000 unique ids in the expected mixed-direction
+order. Times were MySQL 147 ms, PostgreSQL 57 ms, FreeTDS 600 ms and Oracle 410 ms. This probe
+retains ids to check coverage; application-retained data is outside the helper's memory bound.
+Reproduce with mode `keyset_batches`, in addition to the existing manual `keyset` mode.

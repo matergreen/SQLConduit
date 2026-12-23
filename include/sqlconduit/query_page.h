@@ -39,6 +39,36 @@ namespace sqlconduit::detail {
 }
 
 namespace sqlconduit {
+#define SQLCONDUIT_KEYSET_BATCH_SYNC(Owner, BuilderType) \
+    template<class T> KeysetBatchResult Owner::queryKeysetBatches(const BuilderType &query, \
+        const std::function<bool(const std::vector<T> &)> &consumer, const KeysetBatchOptions &options) const { \
+        if (!consumer) { KeysetBatchResult result; result.status = common::Status::error(common::ErrorCode::ConfigError, "keyset consumer is empty"); return result; } \
+        return queryKeysetBatchesRaw([query](const common::Params &key) { return query.buildKeyset(key); }, options, \
+            [&consumer](const common::ResultSet &rows, bool &more) { \
+                std::vector<T> items; auto status = mapping::fromRows<T>(rows, items); \
+                if (status.ok()) { more = consumer(items); } return status; \
+            }); \
+    }
+    SQLCONDUIT_KEYSET_BATCH_SYNC(Client, sql::Builder)
+    SQLCONDUIT_KEYSET_BATCH_SYNC(Client, sql::TypedBuilder<T>)
+    SQLCONDUIT_KEYSET_BATCH_SYNC(core::Session, sql::Builder)
+    SQLCONDUIT_KEYSET_BATCH_SYNC(core::Session, sql::TypedBuilder<T>)
+#undef SQLCONDUIT_KEYSET_BATCH_SYNC
+#define SQLCONDUIT_KEYSET_BATCH_ASYNC(BuilderType) \
+    template<class T> std::future<KeysetBatchResult> Client::queryKeysetBatchesAsync(const BuilderType &query, \
+        const std::function<bool(const std::vector<T> &)> &consumer, const KeysetBatchOptions &options) const { \
+        if (!consumer) { std::promise<KeysetBatchResult> promise; auto future = promise.get_future(); \
+            KeysetBatchResult result; result.status = common::Status::error(common::ErrorCode::ConfigError, "keyset consumer is empty"); \
+            promise.set_value(std::move(result)); return future; } \
+        return queryKeysetBatchesRawAsync([query](const common::Params &key) { return query.buildKeyset(key); }, options, \
+            [consumer](const common::ResultSet &rows, bool &more) { \
+                std::vector<T> items; auto status = mapping::fromRows<T>(rows, items); \
+                if (status.ok()) { more = consumer(items); } return status; \
+            }); \
+    }
+    SQLCONDUIT_KEYSET_BATCH_ASYNC(sql::Builder)
+    SQLCONDUIT_KEYSET_BATCH_ASYNC(sql::TypedBuilder<T>)
+#undef SQLCONDUIT_KEYSET_BATCH_ASYNC
 #define SQLCONDUIT_KEYSET_SYNC(Owner, BuilderType) \
     template<class T> KeysetResult<T> Owner::queryKeyset(const BuilderType &query, const common::Params &after, const KeysetOptions &options) const { \
         auto page = queryPage<T>(query.buildKeyset(after), sqlconduit::detail::keysetPageOptions(options)); \

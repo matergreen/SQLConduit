@@ -36,6 +36,17 @@ batches; later failure does not roll back prior callback effects. Close errors a
 no earlier error exists. Cancellation/deadlines are checked between fetches and callbacks and may
 not immediately interrupt a synchronous vendor call. No async batch callback API is introduced.
 
+```cpp
+auto consume = [](const std::vector<User> &users) { /* consume users */ return true; };
+auto named = client.queryBatchesNamed<User>(
+    "SELECT id, name FROM users WHERE id>=:start ORDER BY id", {{"start", 1}}, consume, options);
+auto built = sqlconduit::sql::select<User>(sqlconduit::Dialect::Postgres).orderByAsc(&User::id).build();
+auto mapped = client.queryBatches<User>(built, consume, options); // Statement also accepted
+auto status = client.withSession([&](sqlconduit::core::Session &session) {
+    return session.queryBatches<User>(built, consume, options).status;
+});
+```
+
 ## Keyset continuation
 
 ```cpp
@@ -75,6 +86,42 @@ Keyset has no total or arbitrary page-number jump and avoids a growing OFFSET. I
 create a cross-request snapshot; concurrent sorting-key updates can still skip/repeat rows.
 Use a Session transaction with suitable isolation when a consistent snapshot is required.
 
+## Automatically traverse Keyset pages
+
+```cpp
+sqlconduit::KeysetBatchOptions scan;
+scan.page.pageSize = 256;
+scan.operation.timeout = std::chrono::seconds(30); // whole traversal, including callbacks
+auto consume = [](const std::vector<User> &users) {
+    for (const auto &user : users) { /* consume */ }
+    return true; // false stops after this page; no next query is submitted
+};
+auto result = client.queryKeysetBatches<User>(query, consume, scan);
+if (!result.ok()) return result.status;
+// result.rows / batches / stoppedEarly / hasNext / nextKey / mode
+
+auto future = client.queryKeysetBatchesAsync<User>(query, consume, scan);
+auto asynchronous = future.get(); // wait outside callbacks
+scan.after = result.nextKey; // use this checkpoint when resuming a stopped traversal
+```
+
+Client offers sync/async traversal; Session offers sync traversal. Ordinary and typed Builders
+are supported, as is withOptions. Both forms snapshot the Builder so callback mutations cannot
+change subsequent queries. Empty consumers and invalid plans are rejected before SQL.
+An empty result never calls the consumer. Result counters and nextKey cover successfully delivered
+pages, including a page whose callback returns false. On later error they preserve that checkpoint;
+check status before interpreting hasNext. Prior callback effects are not rolled back. A repeated or
+missing continuation key fails instead of looping. The unique, non-NULL ordering rules above apply.
+
+The async path chains one page at a time, owns its Builder/callback and retains the datasource,
+without retaining Client, blocking on futures or adding a waiting thread. Callback pages are
+delivered serially in order. Callbacks run on completion workers and must return promptly; offload
+slow work to an application queue. Both forms retain only the current page and mapping buffers.
+References to the callback vector expire on return. Client traversal releases each query's connection;
+Session traversal keeps the Session connection pinned. Cancellation/deadline checks bracket page
+requests and callbacks. No new page starts after stop/failure/cancellation. Callback exceptions
+propagate synchronously or through the async future. mode combines all submitted page modes.
+
 ## Page execution policy
 
 ```cpp
@@ -112,6 +159,7 @@ Test accounts need create/drop table permissions. Do not target production data.
 python3 scripts/read_probe_config.py /tmp/probe.json postgres
 build/benchmarks/sqlconduit_read_resources /tmp/probe.json batches 10000
 build/benchmarks/sqlconduit_read_resources /tmp/probe.json keyset 10000
+build/benchmarks/sqlconduit_read_resources /tmp/probe.json keyset_batches 10000
 build/benchmarks/sqlconduit_read_resources /tmp/probe.json pages 10000 32 4 sequential
 ```
 

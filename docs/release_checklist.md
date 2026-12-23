@@ -20,6 +20,11 @@ the published assets, not merely after pushing a tag.
 - [ ] Run the full unit test matrix plus MySQL, PostgreSQL, SQL Server/ODBC, and Oracle integration
       suites. Record the Oracle server/OCI versions and result in the release issue because Oracle
       validation is manual on an OCI-equipped host.
+- [ ] For 1.3, verify the combined macOS matrix member completes both core/package checks and
+      MySQL/PostgreSQL live tests on its single allocated runner. Runner acquisition failure is
+      an infrastructure failure and does not count as a passed macOS gate.
+- [ ] Exercise automatic Keyset traversal (sync/async), partial-delivery checkpoints, stop/cancel,
+      one-worker/one-connection completion and the `keyset_batches` live resource probe.
 - [ ] Run optimized performance benchmarks on the release candidate and compare with the previous
       release on the same machine; explain repeatable regressions above 10%.
 - [ ] Build and install each enabled component independently and run the installed consumer smoke

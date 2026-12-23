@@ -5,6 +5,7 @@ applicable reports and may publish a patch; it does not promise an SLA.
 
 | Version line | Status | Support level |
 | --- | --- | --- |
+| `1.3.x` | In development | Includes the withdrawn 1.2.1 changes; not yet released |
 | `1.2.x` | Supported | Security, correctness, build, and documented compatibility fixes |
 | `1.1.x` | Maintenance | Security and critical correctness fixes at least through 2027-01-16 |
 | `1.0.x` | Maintenance | Security and critical correctness fixes at least through 2027-01-16 |
@@ -44,7 +45,7 @@ The 1.x line is validated against these representative combinations:
 | MySQL | MySQL 8.4 with libmysqlclient-compatible headers | Automated live integration |
 | PostgreSQL | PostgreSQL 16+ with libpq/libpqxx | Automated live integration |
 | ODBC / SQL Server | SQL Server 2022 through unixODBC with FreeTDS and Microsoft ODBC Driver 18; Windows Microsoft ODBC with LocalDB | Automated live Linux integration for both paths; Windows LocalDB live integration from 1.1.0 |
-| Oracle | Oracle Free/OCI 23.26.4 on ARM64 OrbStack | Manual live validation for 1.2.1, 126 integration checks and installed consumer |
+| Oracle | Oracle Free/OCI 23.26.4 on ARM64 OrbStack | Manual development validation for 1.3.0 and installed consumer; see docs/read_validation_1.3.md |
 
 These are validation targets, not artificial minimum server versions. Other versions are supported
 when both the database vendor and client SDK support them, but reports must include a reproduction.

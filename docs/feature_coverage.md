@@ -1,18 +1,23 @@
 # Feature coverage and evolution plan
 
+1.3 development adds [typed batches, Keyset continuation and page execution policies](read_api_1.3.md),
+with shared live-driver cases and a reproducible read/concurrency resource probe.
+The four-driver [local validation record](read_validation_1.3.md) covers these development changes.
+
 Current development changes passed 126 live Oracle/OCI 23.26.4 checks and initial large-result
 and concurrent-page resource measurements. See [Oracle validation](oracle_validation.md).
 This qualification applies to the development changes after v1.2.0.
 
 > [中文版](feature_coverage_zh.md)
 
-This is the current capability map for SQLConduit 1.2. It answers three separate questions:
+This capability map tracks the SQLConduit 1.x line, including the 1.3 development additions above.
+It answers three separate questions:
 
 1. Is the feature implemented?
 2. How broadly has the implementation been validated?
 3. Is further work committed, being evaluated, or intentionally outside the project?
 
-The snapshot date is **2026-10-18**. Release notes remain authoritative for a particular version;
+Release notes remain authoritative for a particular version;
 this document describes the direction of the supported `1.x` line and is reviewed at each release.
 
 ## Status vocabulary

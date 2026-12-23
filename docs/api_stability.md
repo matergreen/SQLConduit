@@ -37,6 +37,8 @@ These are the preferred entry points for application code:
   and entity registration through `mapping.h`, reusing the existing Builder execution contract.
 - `sqlconduit/pagination.h` and `sqlconduit/query_page.h` (since 1.2): page options,
   results, structured page plans and Client/Session typed pagination helpers.
+- `sqlconduit/query_batches.h` (since 1.3): typed Client/Session cursor batches, BatchOptions
+  and BatchReadResult; pagination adds KeysetOptions/KeysetResult and PageExecution.
 
 Existing names, signatures, enum numeric values, and documented behavior in this group will not be
 changed incompatibly within 1.x. New overloads and fields may be added when existing source

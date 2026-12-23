@@ -11,5 +11,6 @@
 #include "sqlconduit/mapping.h"
 #include "sqlconduit/typed_sql_builder.h"
 #include "sqlconduit/query_page.h"
+#include "sqlconduit/query_batches.h"
 
 #endif

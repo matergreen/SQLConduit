@@ -5,7 +5,7 @@ set -euo pipefail
 export SQLCONDUIT_TEST_ORACLE_HOST="${SQLCONDUIT_TEST_ORACLE_HOST:-127.0.0.1}"
 export SQLCONDUIT_TEST_ORACLE_SERVICE="${SQLCONDUIT_TEST_ORACLE_SERVICE:-FREEPDB1}"
 export LD_LIBRARY_PATH="$ORACLE_HOME/lib:${LD_LIBRARY_PATH:-}"
-build=$(mktemp -d /tmp/sqlconduit-oracle-build.XXXXXX)
+build=${ORACLE_VALIDATION_BUILD_DIR:-$(mktemp -d /tmp/sqlconduit-oracle-build.XXXXXX)}
 cmake -S /source -B "$build" -DCMAKE_BUILD_TYPE=Release \
   -DSQLCONDUIT_ENABLE_ORACLE=ON -DSQLCONDUIT_BUILD_TESTS=ON \
   -DSQLCONDUIT_BUILD_INTEGRATION_TESTS=ON \
@@ -20,6 +20,16 @@ cmake -S /source/tests/consumer -B "$build/consumer" \
   -DCMAKE_PREFIX_PATH="$build/install" -DSQLCONDUIT_CONSUMER_COMPONENT=Oracle
 cmake --build "$build/consumer" -j2
 "$build/consumer/sqlconduit_consumer_smoke"
+python3.9 /source/scripts/read_probe_config.py "$build/oracle.json" oracle
+for count in 10000 40000; do
+  for mode in rows batches; do
+    "$build/benchmarks/sqlconduit_read_resources" "$build/oracle.json" "$mode" "$count"
+  done
+done
+"$build/benchmarks/sqlconduit_read_resources" "$build/oracle.json" keyset 10000
+for strategy in concurrent sequential; do
+  "$build/benchmarks/sqlconduit_read_resources" "$build/oracle.json" pages 10000 32 4 "$strategy"
+done
 for count in 10000 40000; do
   "$build/benchmarks/sqlconduit_oracle_resources" rows "$count"
   "$build/benchmarks/sqlconduit_oracle_resources" cursor "$count"

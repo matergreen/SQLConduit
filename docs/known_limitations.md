@@ -8,6 +8,16 @@ For the complete implemented/testing/scheduled matrix, see
 [Feature coverage and evolution](feature_coverage.md) or its
 [Chinese version](feature_coverage_zh.md).
 
+## 1.3 read API boundaries
+
+- Typed batch callbacks are synchronous. Cursor buffers, vendor prefetch and caller-retained
+  batches contribute to memory usage. Cancellation is cooperative between fetches/callbacks.
+- Keyset requires a unique, non-NULL ordering tuple. NULL ordering rows are explicitly excluded;
+  keys are owned values, not authenticated external tokens. No random page jump or total is added.
+- Sequential async pages reduce simultaneous pool demand but do not pin a physical connection
+  or provide a data/COUNT snapshot. Use an explicit Session transaction when needed.
+- See [read APIs](read_api_1.3.md) for examples, cleanup guarantees and validation recipes.
+
 ## Asynchronous execution
 
 - PostgreSQL leaf queries and writes can use the bundled libpq socket reactor. Eligible MySQL

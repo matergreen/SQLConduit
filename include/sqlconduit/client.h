@@ -453,7 +453,21 @@ namespace sqlconduit {
         template<class T> [[nodiscard]] std::future<PageResult<T>> queryPageAsync(const std::string &sql, const common::Params &params = {}, const PageOptions &options = {}) const;
         template<class T> [[nodiscard]] std::future<PageResult<T>> queryPageNamedAsync(const std::string &sql, const common::NamedParams &params = {}, const PageOptions &options = {}) const;
 
+        template<class T> [[nodiscard]] KeysetResult<T> queryKeyset(const sql::Builder &, const common::Params &after = {}, const KeysetOptions & = {}) const;
+        template<class T> [[nodiscard]] KeysetResult<T> queryKeyset(const sql::TypedBuilder<T> &, const common::Params &after = {}, const KeysetOptions & = {}) const;
+        template<class T> [[nodiscard]] std::future<KeysetResult<T>> queryKeysetAsync(const sql::Builder &, const common::Params &after = {}, const KeysetOptions & = {}) const;
+        template<class T> [[nodiscard]] std::future<KeysetResult<T>> queryKeysetAsync(const sql::TypedBuilder<T> &, const common::Params &after = {}, const KeysetOptions & = {}) const;
+
+        template<class T> [[nodiscard]] BatchReadResult queryBatches(const std::string &, const common::Params &, const std::function<bool(const std::vector<T> &)> &, const BatchOptions & = {}) const;
+        template<class T> [[nodiscard]] BatchReadResult queryBatches(const sql::Statement &, const std::function<bool(const std::vector<T> &)> &, const BatchOptions & = {}) const;
+        template<class T> [[nodiscard]] BatchReadResult queryBatches(const sql::BuildResult &, const std::function<bool(const std::vector<T> &)> &, const BatchOptions & = {}) const;
+        template<class T> [[nodiscard]] BatchReadResult queryBatchesNamed(const std::string &, const common::NamedParams &, const std::function<bool(const std::vector<T> &)> &, const BatchOptions & = {}) const;
+
     private:
+        using BatchConsumer = std::function<common::Status(const common::ResultSet &, bool &)>;
+        BatchReadResult queryBatchesRaw(const sql::Statement &, const BatchOptions &, const BatchConsumer &) const;
+        using PageDispatcher = std::function<void(const sql::Statement &, std::function<void(async::QueryResult)>)>;
+        PageDispatcher pageDispatcher(const std::shared_ptr<core::DataSource> &) const;
         common::Status resolvePageSource(const std::string &, std::shared_ptr<core::DataSource> &) const;
         detail::PageRows queryPageRaw(const std::string &, const sql::PageQuery &, const PageOptions &) const;
         void queryPageRawAsync(const std::string &, const sql::PageQuery &, const PageOptions &,

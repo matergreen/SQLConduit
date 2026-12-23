@@ -1,5 +1,7 @@
 # Pagination (since 1.2)
 
+For 1.3 Keyset continuation and async data/COUNT policies, see [bounded reads](read_api_1.3.md).
+
 Include `sqlconduit/query_page.h` or the full umbrella. These APIs require SQLConduit 1.2 or later.
 Register entities as described in [Direct query results](query_api.md).
 

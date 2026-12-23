@@ -49,7 +49,7 @@ In a consuming project's `conanfile.txt`:
 
 ```ini
 [requires]
-sqlconduit/1.2.1
+sqlconduit/1.3.0
 
 [generators]
 CMakeDeps

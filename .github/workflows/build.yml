@@ -51,6 +51,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Install dependencies (Linux)
@@ -264,6 +265,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y ninja-build
       - name: Configure strict sanitizer build
@@ -291,6 +293,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y clang ninja-build
       - name: Configure ThreadSanitizer build
@@ -306,12 +309,12 @@ jobs:
       - run: >-
           cmake --build build-tsan -j
           --target sqlconduit_query_cache_test sqlconduit_concurrency_test
-          sqlconduit_query_api_test sqlconduit_pagination_test sqlconduit_typed_builder_test sqlconduit_operation_test sqlconduit_client_test
+          sqlconduit_query_api_test sqlconduit_pagination_test sqlconduit_batches_test sqlconduit_typed_builder_test sqlconduit_operation_test sqlconduit_client_test
           sqlconduit_diagnostics_test sqlconduit_fault_injection_test sqlconduit_observer_event_test
       - name: Run cache and lifecycle contention tests under TSan
         env:
           TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
-        run: ctest --test-dir build-tsan --output-on-failure -R 'query_cache|query_api|pagination|typed_builder|operation_test|client_test|concurrency|diagnostics|fault_injection|observer_event'
+        run: ctest --test-dir build-tsan --output-on-failure -R 'query_cache|query_api|pagination|batches|typed_builder|operation_test|client_test|concurrency|diagnostics|fault_injection|observer_event'
 
   coverage:
     name: core coverage report
@@ -320,6 +323,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - run: sudo apt-get update && sudo apt-get install -y gcovr ninja-build
       - name: Configure coverage build
@@ -395,6 +399,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - run: |
           sudo apt-get update
@@ -437,6 +442,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - run: |
           sudo apt-get update
@@ -473,6 +479,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Build local package and consume installed metadata
         run: |
@@ -497,6 +504,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - run: |
           cmake -S . -B build-soak -DCMAKE_BUILD_TYPE=Release -DSQLCONDUIT_BUILD_TESTS=ON
@@ -523,6 +531,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Install client SDKs and isolated database servers
         run: |
@@ -568,35 +577,45 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Start isolated SQL Server LocalDB
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $local = Get-ChildItem 'C:\Program Files\Microsoft SQL Server' -Filter SqlLocalDB.exe -Recurse |
-            Sort-Object FullName -Descending | Select-Object -First 1
           $sql2022 = 'C:\Program Files\Microsoft SQL Server\160\Tools\Binn\SqlLocalDB.exe'
-          if (Test-Path $sql2022) { $local = Get-Item $sql2022 }
-          if (-not $local) { throw 'SQL Server LocalDB runtime is required' }
-          Write-Host "LocalDB executable: $($local.FullName)"
-          & $local.FullName versions
-          & $local.FullName create SQLConduitCI
+          if (-not (Test-Path $sql2022)) {
+            $msi = Join-Path $env:RUNNER_TEMP 'SqlLocalDB2022.msi'
+            Invoke-WebRequest 'https://download.microsoft.com/download/3/8/d/38de7036-2433-4207-8eae-06e247e17b25/SqlLocalDB.msi' -OutFile $msi
+            $signature = Get-AuthenticodeSignature $msi
+            if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'Microsoft Corporation') {
+              throw 'LocalDB installer must have a valid Microsoft signature'
+            }
+            $install = Start-Process msiexec.exe -Wait -PassThru -ArgumentList "/i `"$msi`" /qn /norestart IACCEPTSQLLOCALDBLICENSETERMS=YES /l*v `"$env:RUNNER_TEMP\localdb-install.log`""
+            if ($install.ExitCode -notin @(0, 3010)) { throw "LocalDB install failed: $($install.ExitCode)" }
+          }
+          if (-not (Test-Path $sql2022)) { throw 'SQL Server 2022 LocalDB runtime is required' }
+          Write-Host "LocalDB executable: $sql2022"
+          & $sql2022 versions
+          & $sql2022 create SQLConduitCI 16.0
           if ($LASTEXITCODE -ne 0) { throw 'LocalDB create failed' }
-          & $local.FullName start SQLConduitCI
+          & $sql2022 start SQLConduitCI
           if ($LASTEXITCODE -ne 0) { throw 'LocalDB start failed' }
           $driver = Get-OdbcDriver -Platform '64-bit' |
             Where-Object { $_.Name -match '^ODBC Driver (18|17) for SQL Server$' } |
             Sort-Object Name -Descending | Select-Object -First 1
           if (-not $driver) { throw 'Microsoft ODBC Driver 17/18 is required' }
+          $connectionString = "DRIVER={$($driver.Name)};SERVER=(localdb)\SQLConduitCI;DATABASE=master;Trusted_Connection=yes;Encrypt=no;"
+          Add-Type -AssemblyName System.Data.Odbc
+          $connection = [System.Data.Odbc.OdbcConnection]::new($connectionString)
+          try {
+            $connection.Open()
+            $command = $connection.CreateCommand()
+            $command.CommandText = 'SELECT 1'
+            if ($command.ExecuteScalar() -ne 1) { throw 'LocalDB readiness query failed' }
+          } finally { $connection.Dispose() }
           "SQLCONDUIT_TEST_ODBC_DRIVER=$($driver.Name)" >> $env:GITHUB_ENV
-          "SQLCONDUIT_TEST_ODBC_CONNECTION_STRING=DRIVER={$($driver.Name)};SERVER=(localdb)\SQLConduitCI;DATABASE=master;Trusted_Connection=yes;Encrypt=no;" >> $env:GITHUB_ENV
-      - name: Preserve LocalDB startup diagnostics
-        if: failure()
-        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
-        with:
-          name: windows-localdb-startup-logs
-          path: ${{ env.LOCALAPPDATA }}/Microsoft/Microsoft SQL Server Local DB/Instances/SQLConduitCI/error.log
-          if-no-files-found: warn
+          "SQLCONDUIT_TEST_ODBC_CONNECTION_STRING=$connectionString" >> $env:GITHUB_ENV
       - name: Build and run complete ODBC suite
         shell: pwsh
         run: |
@@ -607,6 +626,16 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Build failed' }
           ctest --test-dir build-live -C Release --output-on-failure -R odbc_integration
           if ($LASTEXITCODE -ne 0) { throw 'Windows ODBC integration failed' }
+      - name: Preserve LocalDB diagnostics
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: windows-localdb-startup-logs
+          path: |
+            ${{ env.LOCALAPPDATA }}/Microsoft/Microsoft SQL Server Local DB/Instances/SQLConduitCI/error.log
+            ${{ runner.temp }}/localdb-install.log
+            build-live/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
 
   observability:
     name: OpenTelemetry adapter + installed consumers
@@ -614,6 +643,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
@@ -649,6 +679,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
           path: candidate
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
@@ -675,7 +706,7 @@ jobs:
             --baseline baseline/build-harness/sqlconduit_benchmark \
             --candidate candidate/build-harness/sqlconduit_benchmark \
             --baseline-ref v1.0.1 --candidate-ref "${{ github.sha }}" \
-            --iterations 100000 --runs 7
+            --iterations 200000 --runs 7 --noise-retries 2
       - name: Preserve performance history
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
@@ -700,6 +731,7 @@ jobs:
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10 # v6.0.3
         with:
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Prepare release notes

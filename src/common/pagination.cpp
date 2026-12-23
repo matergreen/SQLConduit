@@ -109,6 +109,9 @@ namespace sqlconduit::detail {
         PreparedPage result;
         result.status = query.status;
         if (!result.status.ok()) return result;
+        if (options.execution != PageExecution::Concurrent && options.execution != PageExecution::Sequential) {
+            result.status = invalid("unknown execution strategy"); return result;
+        }
         constexpr auto max = (std::numeric_limits<std::int64_t>::max)();
         if (options.page < 1 || options.pageSize < 1 || options.pageSize == max ||
             options.page - 1 > (max - options.pageSize - 1) / options.pageSize) {
@@ -144,9 +147,20 @@ namespace sqlconduit::detail {
     }
 
     void finishPageRows(PageRows &page) {
-        if (!page.status.ok()) { page.rows.clear(); page.hasNext = false; page.total.reset(); return; }
+        if (!page.status.ok()) { page.rows.clear(); page.hasNext = false; page.total.reset(); page.nextKey.clear(); return; }
         page.hasNext = page.rows.rowCount() > static_cast<std::uint64_t>(page.pageSize);
         if (page.hasNext) page.rows.mutableRows().resize(static_cast<std::size_t>(page.pageSize));
+        if (page.rows.rowCount() && !page.keyColumns.empty()) {
+            const auto &last = page.rows.rows().back();
+            for (const auto &column : page.keyColumns) {
+                if (!last.has(column) || std::holds_alternative<std::nullptr_t>(last.at(column))) {
+                    page.status = invalid("keyset result is missing a non-NULL ordering column");
+                    page.rows.clear(); page.hasNext = false; page.total.reset(); page.nextKey.clear();
+                    return;
+                }
+                page.nextKey.push_back(last.at(column));
+            }
+        }
     }
 
     common::Status readPageTotal(const common::ResultSet &rows, std::int64_t &out) {

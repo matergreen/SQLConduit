@@ -147,6 +147,11 @@ namespace sqlconduit::sql {
             return builder_.buildPage();
         }
 
+        [[nodiscard]] PageQuery buildKeyset(const common::Params &after = {}) const {
+            if (!status_.ok()) { PageQuery page; page.status = status_; return page; }
+            return builder_.buildKeyset(after);
+        }
+
     private:
         void fail(std::string message) {
             if (status_.ok()) status_ = common::Status::error(common::ErrorCode::MappingError, std::move(message));

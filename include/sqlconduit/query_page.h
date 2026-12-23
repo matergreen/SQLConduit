@@ -20,13 +20,48 @@ namespace sqlconduit::detail {
         PageResult<T> result;
         result.status = std::move(raw.status); result.page = raw.page; result.pageSize = raw.pageSize;
         result.mode = raw.mode; result.hasNext = raw.hasNext; result.total = raw.total;
+        result.nextKey = std::move(raw.nextKey);
         if (result.ok()) result.status = mapping::fromRows<T>(raw.rows, result.items);
-        if (!result.ok()) { result.items.clear(); result.hasNext = false; result.total.reset(); }
+        if (!result.ok()) { result.items.clear(); result.hasNext = false; result.total.reset(); result.nextKey.clear(); }
         return result;
+    }
+
+    template<class T> KeysetResult<T> mapKeyset(PageRows raw) {
+        auto page = mapPage<T>(std::move(raw));
+        return {std::move(page.status), std::move(page.items), page.hasNext, std::move(page.nextKey), page.mode};
+    }
+    inline PageOptions keysetPageOptions(const KeysetOptions &options) {
+        PageOptions page;
+        page.pageSize = options.pageSize;
+        page.dialect = options.dialect;
+        return page;
     }
 }
 
 namespace sqlconduit {
+#define SQLCONDUIT_KEYSET_SYNC(Owner, BuilderType) \
+    template<class T> KeysetResult<T> Owner::queryKeyset(const BuilderType &query, const common::Params &after, const KeysetOptions &options) const { \
+        auto page = queryPage<T>(query.buildKeyset(after), sqlconduit::detail::keysetPageOptions(options)); \
+        return {std::move(page.status), std::move(page.items), page.hasNext, std::move(page.nextKey), page.mode}; \
+    }
+    SQLCONDUIT_KEYSET_SYNC(Client, sql::Builder)
+    SQLCONDUIT_KEYSET_SYNC(Client, sql::TypedBuilder<T>)
+    SQLCONDUIT_KEYSET_SYNC(core::Session, sql::Builder)
+    SQLCONDUIT_KEYSET_SYNC(core::Session, sql::TypedBuilder<T>)
+#undef SQLCONDUIT_KEYSET_SYNC
+#define SQLCONDUIT_KEYSET_ASYNC(BuilderType) \
+    template<class T> std::future<KeysetResult<T>> Client::queryKeysetAsync(const BuilderType &query, const common::Params &after, const KeysetOptions &options) const { \
+        auto promise = std::make_shared<std::promise<KeysetResult<T>>>(); \
+        auto future = promise->get_future(); \
+        queryPageRawAsync({}, query.buildKeyset(after), detail::keysetPageOptions(options), [promise](detail::PageRows raw) { \
+            try { promise->set_value(detail::mapKeyset<T>(std::move(raw))); } \
+            catch (...) { promise->set_exception(std::current_exception()); } \
+        }); \
+        return future; \
+    }
+    SQLCONDUIT_KEYSET_ASYNC(sql::Builder)
+    SQLCONDUIT_KEYSET_ASYNC(sql::TypedBuilder<T>)
+#undef SQLCONDUIT_KEYSET_ASYNC
     template<class T> PageResult<T> Client::queryPage(const sql::PageQuery &query, const PageOptions &options) const {
         return sqlconduit::detail::mapPage<T>(queryPageRaw(std::string{}, query, options));
     }

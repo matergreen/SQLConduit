@@ -47,7 +47,8 @@ Microbenchmark numbers are meaningful only when compiler, build type, CPU model,
 runner load are comparable. The 1.1 CI gate builds v1.0.1 and the candidate with the same compiler on
 the same runner, installs each Core package separately, builds the identical current
 `benchmarks/consumer` harness against each package, then alternates their execution order across
-seven pairs. This avoids comparing different benchmark programs and their compiler-layout effects.
+seven pairs. On noise only, CI may append up to two further batches of seven pairs, retaining every
+sample. This avoids comparing different benchmark programs and their compiler-layout effects.
 
 The disabled-logging workload is compiled in its own translation unit, with the same event
 construction, move and destruction included in both measurements. Unrelated new cases therefore
@@ -56,13 +57,14 @@ cannot change its inlining/register allocation inside the benchmark's large `mai
 ```sh
 python3 benchmarks/compare.py --baseline /path/to/baseline-harness/sqlconduit_benchmark \
   --candidate /path/to/candidate-harness/sqlconduit_benchmark \
-  --baseline-ref v1.0.1 --candidate-ref working-tree --runs 7 --iterations 100000
+  --baseline-ref v1.0.1 --candidate-ref working-tree --runs 7 --iterations 200000 --noise-retries 2
 ```
 
 JSON and Markdown reports contain raw run samples, medians, MAD and p95 of whole-run values.
 Whole-run p95 is a variance measure, not individual-operation tail latency. A median regression above
 10% must repeat in at least 80% of pairs to fail (exit 1). Relative MAD above 10% is inconclusive and
-also fails (exit 2), requiring a quieter rerun or investigation. Missing baseline cases and malformed
+also fails (exit 2) if still inconclusive after the bounded resampling budget. Stable regressions
+fail immediately; thresholds are unchanged and no samples are discarded. Missing baseline cases and malformed
 results fail. New cases are allowed without inventing historical data. CI keeps reports for 90 days.
 
 Only `pool_borrow_latency_contended_8t` reports individual-operation `operation_p95_ns` and

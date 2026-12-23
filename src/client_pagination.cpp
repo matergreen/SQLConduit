@@ -14,6 +14,7 @@ namespace sqlconduit {
         detail::PageRows runPage(const sql::PageQuery &query, const PageOptions &options,
                                 common::util::Dialect dialect, Query run) {
             auto result = emptyPage(options);
+            result.keyColumns = query.keyColumns;
             const auto prepared = detail::preparePage(query, options, dialect);
             result.status = prepared.status;
             if (!result.status.ok()) return result;
@@ -35,10 +36,12 @@ namespace sqlconduit {
             int pending = 1;
             detail::PageRows result;
             std::function<void(detail::PageRows)> completion;
+            std::function<void()> startCount;
             bool finished() { std::lock_guard<std::mutex> lock(mutex); return done; }
             void accept(async::QueryResult raw, bool count) {
                 std::function<void(detail::PageRows)> target;
                 detail::PageRows final;
+                std::function<void()> next;
                 {
                     std::lock_guard<std::mutex> lock(mutex);
                     if (done) return;
@@ -52,16 +55,21 @@ namespace sqlconduit {
                         } else result.rows = std::move(raw.rows);
                     }
                     --pending;
-                    if (result.status.ok() && pending) return;
-                    // An early error cannot know the still-pending sibling's mode.
-                    // Be conservative rather than claim an entirely native page.
-                    if (!result.status.ok() && pending) result.mode = async::ExecutionMode::CompatibilityFallback;
-                    done = true;
-                    detail::finishPageRows(result);
-                    final = std::move(result);
-                    target = std::move(completion);
+                    if (result.status.ok() && pending) {
+                        next = std::move(startCount);
+                    } else {
+                        // An early error cannot know the still-pending sibling's mode.
+                        // Be conservative rather than claim an entirely native page.
+                        if (!result.status.ok() && pending) result.mode = async::ExecutionMode::CompatibilityFallback;
+                        done = true;
+                        detail::finishPageRows(result);
+                        final = std::move(result);
+                        target = std::move(completion);
+                        startCount = {};
+                    }
                 }
-                target(std::move(final));
+                if (next) next();
+                if (target) target(std::move(final));
             }
         };
     }
@@ -91,8 +99,19 @@ namespace sqlconduit {
         auto state = std::make_shared<PendingPage>();
         state->pending = prepared.count ? 2 : 1;
         state->result = std::move(initial);
+        state->result.keyColumns = query.keyColumns;
         state->result.mode = async::ExecutionMode::Native;
         state->completion = std::move(completion);
+        if (prepared.count && options.execution == PageExecution::Sequential) {
+            auto dispatch = pageDispatcher(source);
+            std::weak_ptr<PendingPage> weak = state;
+            state->startCount = [weak, dispatch, count = *prepared.count] {
+                if (auto pending = weak.lock())
+                    dispatch(count, [pending](async::QueryResult raw) { pending->accept(std::move(raw), true); });
+            };
+            dispatch(prepared.data, [state](async::QueryResult raw) { state->accept(std::move(raw), false); });
+            return;
+        }
         // Both requests use this topology handle. Neither callback captures Client/Impl,
         // waits on a future, borrows synchronously, or requires an extra waiting thread.
         queryAsyncCompleteOnSource(source, prepared.data, [state](async::QueryResult raw) {

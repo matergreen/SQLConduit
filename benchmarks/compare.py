@@ -65,6 +65,25 @@ def measure(binary, iterations, output, raw_reports=None):
     return rows
 
 
+def collect_pairs(binaries, iterations, pair_count, noise_retries, threshold, noise_limit, tmp):
+    runs, raw_reports = [[], []], [[], []]
+    for attempt in range(noise_retries + 1):
+        for _ in range(pair_count):
+            pair = len(runs[0])
+            order = [0, 1] if pair % 2 == 0 else [1, 0]
+            measured = {}
+            for index in order:
+                measured[index] = measure(binaries[index], iterations,
+                    Path(tmp) / f"{pair}-{index}.json", raw_reports[index])
+            for index in (0, 1):
+                runs[index].append(measured[index])
+        results = compare(*runs, threshold, noise_limit)
+        # Keep every sample. A stable regression is never retried into a pass.
+        if any(r["status"] == "regression" for r in results) or not any(r["status"] == "noisy" for r in results):
+            break
+    return results, raw_reports, len(runs[0]), attempt + 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--baseline", type=Path, required=True)
@@ -75,34 +94,28 @@ def main():
     parser.add_argument("--runs", type=int, default=7)
     parser.add_argument("--threshold", type=float, default=0.10)
     parser.add_argument("--noise-limit", type=float, default=0.10)
+    parser.add_argument("--noise-retries", type=int, default=0,
+                        help="append paired samples on noise only; preserve all prior samples (0..2)")
     parser.add_argument("--output", type=Path, default=Path("benchmark-comparison.json"))
     parser.add_argument("--markdown", type=Path, default=Path("benchmark-comparison.md"))
     args = parser.parse_args()
-    if args.runs < 5 or args.iterations < 1000 or not 0 < args.threshold < 1 or not 0 < args.noise_limit < 1:
+    if args.runs < 5 or args.iterations < 1000 or not 0 < args.threshold < 1 or not 0 < args.noise_limit < 1 or not 0 <= args.noise_retries <= 2:
         parser.error("require >=5 runs, >=1000 iterations, threshold/noise-limit in (0,1)")
     binaries = [args.baseline.resolve(), args.candidate.resolve()]
-    runs = [[], []]
-    raw_reports = [[], []]
     with tempfile.TemporaryDirectory(prefix="sqlconduit-bench-") as tmp:
-        for pair in range(args.runs):
-            order = [0, 1] if pair % 2 == 0 else [1, 0]
-            measured = {}
-            for index in order:
-                measured[index] = measure(binaries[index], args.iterations,
-                                          Path(tmp) / f"{pair}-{index}.json", raw_reports[index])
-            for index in (0, 1):
-                runs[index].append(measured[index])
-    results = compare(*runs, args.threshold, args.noise_limit)
+        results, raw_reports, pairs, attempts = collect_pairs(binaries, args.iterations,
+            args.runs, args.noise_retries, args.threshold, args.noise_limit, tmp)
     report = {
         "schema_version": 1, "host": platform.platform(), "cpu": platform.processor(),
         "cpu_count": os.cpu_count(), "baseline_ref": args.baseline_ref,
-        "candidate_ref": args.candidate_ref, "runs": args.runs, "iterations": args.iterations,
+        "candidate_ref": args.candidate_ref, "runs": pairs, "iterations": args.iterations,
+        "sampling_attempts": attempts, "noise_retries": args.noise_retries,
         "threshold": args.threshold, "noise_limit": args.noise_limit, "results": results,
         "raw_baseline_runs": raw_reports[0], "raw_candidate_runs": raw_reports[1],
     }
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     lines = ["# SQLConduit performance comparison", "",
-             f"Baseline `{args.baseline_ref}`; candidate `{args.candidate_ref}`; {args.runs} paired runs.", "",
+             f"Baseline `{args.baseline_ref}`; candidate `{args.candidate_ref}`; {pairs} paired runs ({attempts} sampling rounds).", "",
              "| Case | Baseline ns/op | Candidate ns/op | Change | Result |",
              "| --- | ---: | ---: | ---: | --- |"]
     for r in results:

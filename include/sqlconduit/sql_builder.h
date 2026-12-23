@@ -77,6 +77,7 @@ namespace sqlconduit::sql {
         Statement statement;
         std::optional<Statement> countQuery;
         common::util::Dialect dialect = common::util::Dialect::Auto;
+        std::vector<std::string> keyColumns;
         [[nodiscard]] bool ok() const { return status.ok(); }
     };
 
@@ -265,6 +266,7 @@ namespace sqlconduit::sql {
         [[nodiscard]] BuildResult build() const;
         // Generates COUNT structurally, without rewriting caller-provided SQL.
         [[nodiscard]] PageQuery buildPage() const;
+        [[nodiscard]] PageQuery buildKeyset(const common::Params &after = {}) const;
 
         [[nodiscard]] Operation operation() const noexcept { return operation_; }
         [[nodiscard]] common::util::Dialect dialect() const noexcept { return dialect_; }

@@ -324,6 +324,47 @@ namespace sqlconduit::sql {
         return page;
     }
 
+    PageQuery Builder::buildKeyset(const common::Params &after) const {
+        PageQuery failed;
+        if (operation_ != Operation::Select || orderings_.empty()) {
+            failed.status = error("keyset requires an ordered SELECT");
+            return failed;
+        }
+        if (!after.empty() && after.size() != orderings_.size()) {
+            failed.status = error("keyset value count must match ordering columns");
+            return failed;
+        }
+        Builder seek = *this;
+        std::set<std::string> seen;
+        for (const auto &ordering : orderings_) {
+            if (!seen.insert(ordering.field).second || ordering.field.find('.') != std::string::npos ||
+                (!columns_.empty() && std::find(columns_.begin(), columns_.end(), ordering.field) == columns_.end())) {
+                failed.status = error("keyset requires distinct, unqualified ordering columns in the projection");
+                return failed;
+            }
+            seek.where(Condition::isNotNull(ordering.field));
+        }
+        std::vector<Condition> alternatives;
+        for (std::size_t i = 0; i < after.size(); ++i) {
+            if (isNull(after[i])) {
+                failed.status = error("keyset values must be non-NULL");
+                return failed;
+            }
+            std::vector<Condition> prefix;
+            for (std::size_t j = 0; j < i; ++j)
+                prefix.push_back(Condition::compare(orderings_[j].field, CompareOperator::Equal, after[j]));
+            prefix.push_back(Condition::compare(orderings_[i].field,
+                orderings_[i].direction == SortDirection::Ascending ? CompareOperator::Greater : CompareOperator::Less,
+                after[i]));
+            alternatives.push_back(Condition::all(std::move(prefix)));
+        }
+        if (!alternatives.empty()) seek.where(Condition::any(std::move(alternatives)));
+        auto page = seek.buildPage();
+        page.countQuery.reset();
+        if (page.ok()) for (const auto &ordering : orderings_) page.keyColumns.push_back(ordering.field);
+        return page;
+    }
+
     BuildResult Builder::build() const {
         BuildResult result;
         if (!specificationError_.empty()) {

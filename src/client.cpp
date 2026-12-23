@@ -877,6 +877,72 @@ namespace sqlconduit {
         return impl_ ? impl_->resolve(source, out) : clientClosed();
     }
 
+    Client::PageDispatcher Client::pageDispatcher(const std::shared_ptr<core::DataSource> &source) const {
+        std::shared_ptr<async::IExecutor> executor;
+        {
+            std::lock_guard<std::mutex> lock(impl_->asyncMutex);
+            executor = impl_->asyncExecutor;
+        }
+        const auto context = common::ContextScope::current();
+        const auto timeoutMs = impl_->asyncTimeoutMs.load(std::memory_order_acquire);
+        const auto runtime = impl_->services;
+        return [source, executor, context, timeoutMs, runtime](
+            const sql::Statement &statement, std::function<void(async::QueryResult)> complete) {
+            const common::ContextScope scope(context);
+            const auto started = std::chrono::steady_clock::now();
+            auto controlled = common::detail::controlledCompletion<async::QueryResult>(std::move(complete));
+            auto finish = [controlled, executor, started, timeoutMs](async::QueryResult result) {
+                if (executor) {
+                    if (result.mode == async::ExecutionMode::Native) executor->recordNativeOperation();
+                    else executor->recordFallbackOperation();
+                    if (timeoutMs > 0 && std::chrono::steady_clock::now() - started >= std::chrono::milliseconds(timeoutMs)) {
+                        result.status = common::Status::error(common::ErrorCode::QueryTimeout, "page statement exceeded async timeout");
+                        executor->recordTimedOutOperation();
+                    }
+                }
+                controlled(std::move(result));
+            };
+            if (!executor) {
+                async::QueryResult result;
+                result.status = common::Status::error(common::ErrorCode::ConfigError, "async execution is disabled");
+                finish(std::move(result));
+                return;
+            }
+            core::AsyncIo io;
+            io.post = [executor](std::function<void()> task) { return executor->tryPost(std::move(task)); };
+            io.deliver = [executor](std::function<void()> task) { return executor->tryPostContinuation(std::move(task)); };
+            io.postAfter = [executor](std::function<void()> task, std::chrono::milliseconds delay) {
+                executor->postAfter(std::move(task), delay);
+            };
+            if (async::detail::AsyncEngine::query(source, statement.sql, statement.params, context,
+                timeoutMs > 0 ? std::chrono::milliseconds(timeoutMs) : std::chrono::milliseconds(-1), io, finish)) return;
+            if (context.operation && !context.operation->fallbackAllowed()) {
+                async::QueryResult result;
+                result.status = common::Status::error(common::ErrorCode::NotSupported, "page requires native async execution");
+                finish(std::move(result));
+                return;
+            }
+            auto task = [source, statement, context, finish, runtime, started] {
+                const common::ContextScope requestScope(context);
+                async::QueryResult result;
+                runtime->phase(common::ExecutionPhase::Queue, context,
+                    std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - started));
+                runtime->phase(common::ExecutionPhase::Fallback, context, {}, common::ErrorCode::Ok,
+                               common::FallbackReason::CompositeOperation);
+                try { result.status = source->query(statement.sql, statement.params, result.rows); }
+                catch (const std::exception &error) { result.status = common::Status::error(common::ErrorCode::Unknown, error.what()); }
+                catch (...) { result.status = common::Status::error(common::ErrorCode::Unknown, "page query threw"); }
+                finish(std::move(result));
+            };
+            if (!executor->tryPost(std::move(task))) {
+                async::QueryResult result;
+                result.status = common::Status::error(common::ErrorCode::Overloaded, "page executor is full or stopped");
+                result.status.retryable = true;
+                finish(std::move(result));
+            }
+        };
+    }
+
     void Client::queryAsyncCompleteOnSource(const std::shared_ptr<core::DataSource> &source,
                                            const sql::Statement &statement,
                                            std::function<void(async::QueryResult)> completion) const {

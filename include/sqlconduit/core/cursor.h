@@ -2,6 +2,7 @@
 #define SQLCONDUIT_CORE_CURSOR_H
 
 #include "sqlconduit/common/types.h"
+#include "sqlconduit/common/operation_options.h"
 
 #include <chrono>
 #include <cstdint>
@@ -32,4 +33,18 @@ namespace sqlconduit::core {
     };
 }
 
+namespace sqlconduit {
+    struct BatchOptions {
+        std::size_t batchSize = 256;
+        core::CursorOptions cursor;
+        common::OperationOptions operation;
+    };
+    struct BatchReadResult {
+        common::Status status;
+        std::uint64_t rows = 0;
+        std::uint64_t batches = 0;
+        bool stoppedEarly = false;
+        [[nodiscard]] bool ok() const { return status.ok(); }
+    };
+}
 #endif

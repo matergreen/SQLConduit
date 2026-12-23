@@ -4,6 +4,7 @@
 #include "sqlconduit/client.h"
 #include "sqlconduit/sql_builder.h"
 #include "sqlconduit/query_page.h"
+#include "sqlconduit/query_batches.h"
 
 #include <cstdint>
 #include <string>
@@ -12,6 +13,75 @@
 
 struct SqlBuilderPageRow { std::string name; std::int64_t qty = 0; };
 SQLCONDUIT_MAP(SqlBuilderPageRow, SQLCONDUIT_FIELD(name) SQLCONDUIT_FIELD(qty))
+
+inline sqlconduit::common::Status runReadConveniences(
+    sqlconduit::Client &client, const std::string &table, sqlconduit::common::util::Dialect dialect,
+    const std::vector<sqlconduit::sql::FieldValue> &baseValues) {
+    using namespace sqlconduit;
+    const auto fail = [](const char *message) { return common::Status::error(common::ErrorCode::QueryError, message); };
+    for (int i = 0; i < 3; ++i) {
+        auto values = baseValues;
+        for (auto &value : values) {
+            if (value.field == "name") value.value = std::string("keyset-") + static_cast<char>('a' + i);
+            if (value.field == "qty") value.value = std::int64_t{i / 2};
+        }
+        auto inserted = client.execute(sql::Builder::insert(table, dialect).values(std::move(values)).build());
+        if (!inserted.ok()) return inserted.status;
+    }
+    auto query = sql::Builder::select(table, dialect).columns({"name", "qty"})
+        .where(sql::in("name", {std::string("keyset-a"),std::string("keyset-b"),std::string("keyset-c")}))
+        .orderBy("qty").orderBy("name", sql::SortDirection::Descending);
+    KeysetOptions keys;
+    keys.pageSize = 1;
+    common::Params after;
+    const std::vector<std::string> expected{"keyset-b","keyset-a","keyset-c"};
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        auto result = client.queryKeyset<SqlBuilderPageRow>(query, after, keys);
+        if (!result.ok()) return result.status;
+        if (result.items.size() != 1 || result.items[0].name != expected[i] || result.hasNext != (i + 1 < expected.size()))
+            return fail("mixed-direction keyset page mismatch");
+        auto async = client.queryKeysetAsync<SqlBuilderPageRow>(query, after, keys).get();
+        if (!async.ok()) return async.status;
+        if (async.items.size() != 1 || async.items[0].name != expected[i]) return fail("async keyset mismatch");
+        after = std::move(result.nextKey);
+    }
+    auto empty = client.queryKeyset<SqlBuilderPageRow>(query, after, keys);
+    if (!empty.ok()) return empty.status;
+    if (!empty.items.empty() || empty.hasNext || !empty.nextKey.empty()) return fail("keyset exhausted page mismatch");
+    BatchOptions batches;
+    batches.batchSize = 2;
+    std::vector<std::size_t> sizes;
+    auto read = client.queryBatches<SqlBuilderPageRow>(query.build(), [&](const auto &items) {
+        sizes.push_back(items.size()); return true;
+    }, batches);
+    if (!read.ok()) return read.status;
+    if (read.rows != 3 || read.batches != 2 || sizes != std::vector<std::size_t>{2,1}) return fail("typed live batches mismatch");
+    auto early = client.queryBatches<SqlBuilderPageRow>(query.build(), [](const auto &) { return false; }, batches);
+    if (!early.ok()) return early.status;
+    if (early.rows != 2 || !early.stoppedEarly) return fail("live batch early stop mismatch");
+    auto sessionStatus = client.withSession([&](core::Session &session) {
+        auto page = session.queryKeyset<SqlBuilderPageRow>(query, {}, keys);
+        if (!page.ok()) return page.status;
+        return session.queryBatches<SqlBuilderPageRow>(query.build(), [](const auto &) { return true; }, batches).status;
+    });
+    if (!sessionStatus.ok()) return sessionStatus;
+    for (auto strategy : {PageExecution::Concurrent, PageExecution::Sequential}) {
+        PageOptions options;
+        options.pageSize = 2;
+        options.includeTotal = true;
+        options.execution = strategy;
+        std::vector<std::future<PageResult<SqlBuilderPageRow>>> pending;
+        for (int i = 0; i < 8; ++i) pending.push_back(client.queryPageAsync<SqlBuilderPageRow>(query, options));
+        for (auto &future : pending) {
+            auto result = future.get();
+            if (!result.ok()) return result.status;
+            if (result.total != 3 || result.items.size() != 2 || !result.hasNext) return fail("live concurrent page strategy mismatch");
+        }
+    }
+    auto deleted = client.execute(sql::Builder::deleteFrom(table, dialect)
+        .where(sql::in("name", {std::string("keyset-a"),std::string("keyset-b"),std::string("keyset-c")})).build());
+    return deleted.status;
+}
 
 inline sqlconduit::common::Status runSqlBuilderCrud(
     sqlconduit::Client &client, const std::string &table,
@@ -25,6 +95,8 @@ inline sqlconduit::common::Status runSqlBuilderCrud(
         return Status::error(ErrorCode::QueryError,
                              "SQL Builder integration: " + std::move(message));
     };
+
+    const auto baseValues = insertValues;
 
     auto insert = sqlconduit::sql::Builder::insert(table, dialect)
         .values(std::move(insertValues))
@@ -100,7 +172,7 @@ inline sqlconduit::common::Status runSqlBuilderCrud(
         !status.ok())
         return status;
     if (affected != 1) return fail("DELETE affected row count is not one");
-    return Status::OK();
+    return runReadConveniences(client, table, dialect, baseValues);
 }
 
 #endif

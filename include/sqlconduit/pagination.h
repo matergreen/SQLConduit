@@ -6,6 +6,8 @@
 #include <optional>
 
 namespace sqlconduit {
+    enum class PageExecution { Concurrent = 0, Sequential = 1 };
+
     struct PageOptions {
         std::int64_t page = 1;
         std::int64_t pageSize = 20;
@@ -13,6 +15,24 @@ namespace sqlconduit {
         common::util::Dialect dialect = common::util::Dialect::Auto;
         // Explicit COUNT for arbitrary SQL, or an override of Builder's generated COUNT.
         std::optional<sql::Statement> countQuery;
+        PageExecution execution = PageExecution::Concurrent;
+    };
+
+    struct KeysetOptions {
+        std::int64_t pageSize = 20;
+        common::util::Dialect dialect = common::util::Dialect::Auto;
+    };
+
+    template<class T> struct KeysetResult {
+        common::Status status;
+        std::vector<T> items;
+        bool hasNext = false;
+        common::Params nextKey;
+        async::ExecutionMode mode = async::ExecutionMode::CompatibilityFallback;
+        [[nodiscard]] bool ok() const { return status.ok(); }
+        std::vector<T> &itemsOrThrow() & { common::throwIfError(status); return items; }
+        const std::vector<T> &itemsOrThrow() const & { common::throwIfError(status); return items; }
+        std::vector<T> itemsOrThrow() && { common::throwIfError(status); return std::move(items); }
     };
 
     template<class T> struct PageResult {
@@ -23,6 +43,7 @@ namespace sqlconduit {
         bool hasNext = false;
         std::optional<std::int64_t> total;
         async::ExecutionMode mode = async::ExecutionMode::CompatibilityFallback;
+        common::Params nextKey;
         [[nodiscard]] bool ok() const { return status.ok(); }
         std::vector<T> &itemsOrThrow() & { common::throwIfError(status); return items; }
         const std::vector<T> &itemsOrThrow() const & { common::throwIfError(status); return items; }
@@ -43,6 +64,8 @@ namespace sqlconduit::detail {
         bool hasNext = false;
         std::optional<std::int64_t> total;
         async::ExecutionMode mode = async::ExecutionMode::CompatibilityFallback;
+        std::vector<std::string> keyColumns;
+        common::Params nextKey;
     };
     PreparedPage preparePage(const sql::PageQuery &, const PageOptions &, common::util::Dialect);
     void finishPageRows(PageRows &);

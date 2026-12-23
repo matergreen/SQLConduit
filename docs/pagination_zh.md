@@ -1,5 +1,7 @@
 # 分页查询（1.2 起）
 
+1.3 新增 Keyset 续页和数据/COUNT 策略，参见[有界读取与分页](read_api_1.3_zh.md)。
+
 包含 `sqlconduit/query_page.h` 或完整的 `sqlconduit/sqlconduit.h`。
 以下新增接口需要 SQLConduit 1.2 或更新版本。
 

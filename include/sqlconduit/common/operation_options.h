@@ -8,7 +8,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace sqlconduit { struct PageOptions; }
+namespace sqlconduit { struct PageOptions; struct KeysetOptions; struct BatchOptions; }
 
 namespace sqlconduit::common {
     namespace detail { class StopSignal; class OperationState; }
@@ -118,6 +118,34 @@ namespace sqlconduit {
         SQLCONDUIT_OPERATION_PAGE_FORWARD(queryPageNamed, NamedParams)
         SQLCONDUIT_OPERATION_PAGE_FORWARD(queryPageNamedAsync, NamedParams)
 #undef SQLCONDUIT_OPERATION_PAGE_FORWARD
+#define SQLCONDUIT_OPERATION_KEYSET_FORWARD(method) \
+        template<class T, class Query> decltype(auto) method(const Query &query, const common::Params &after = {}) const { \
+            common::OperationScope scope(options_); \
+            return owner_.template method<T>(query, after); \
+        } \
+        template<class T, class Query> decltype(auto) method(const Query &query, const common::Params &after, const KeysetOptions &options) const { \
+            common::OperationScope scope(options_); \
+            return owner_.template method<T>(query, after, options); \
+        }
+        SQLCONDUIT_OPERATION_KEYSET_FORWARD(queryKeyset)
+        SQLCONDUIT_OPERATION_KEYSET_FORWARD(queryKeysetAsync)
+#undef SQLCONDUIT_OPERATION_KEYSET_FORWARD
+#define SQLCONDUIT_OPERATION_BATCH_FORWARD(method, ParamsType) \
+        template<class T, class Consumer> decltype(auto) method(const std::string &sql, const common::ParamsType &params, Consumer &&consumer) const { \
+            common::OperationScope scope(options_); \
+            return owner_.template method<T>(sql, params, std::forward<Consumer>(consumer)); \
+        } \
+        template<class T, class Consumer> decltype(auto) method(const std::string &sql, const common::ParamsType &params, Consumer &&consumer, const BatchOptions &options) const { \
+            common::OperationScope scope(options_); \
+            return owner_.template method<T>(sql, params, std::forward<Consumer>(consumer), options); \
+        }
+        SQLCONDUIT_OPERATION_BATCH_FORWARD(queryBatches, Params)
+        SQLCONDUIT_OPERATION_BATCH_FORWARD(queryBatchesNamed, NamedParams)
+#undef SQLCONDUIT_OPERATION_BATCH_FORWARD
+        template<class T, class... Args> decltype(auto) queryBatches(Args &&...args) const {
+            common::OperationScope scope(options_);
+            return owner_.template queryBatches<T>(std::forward<Args>(args)...);
+        }
         // Writes have no typed result overload. Do not form method<T> even in a
         // discarded if constexpr branch: MSVC still diagnoses the non-template name.
 #define SQLCONDUIT_OPERATION_WRITE_FORWARD(method, ParamsType) \

@@ -59,8 +59,10 @@ namespace {
             const bool limitFirst = sql.find("LIMIT") != std::string::npos;
             const auto limit = std::get<std::int64_t>(params[params.size() - (limitFirst ? 2 : 1)]);
             const auto offset = std::get<std::int64_t>(params[params.size() - (limitFirst ? 1 : 2)]);
+            const auto seekOffset = sql.find("\"id\" > ?") != std::string::npos
+                ? std::get<std::int64_t>(params.front()) : offset;
             rows.setFields({"id", "name"});
-            for (auto id = offset + 1; id <= 5 && id <= offset + limit; ++id) {
+            for (auto id = seekOffset + 1; id <= 5 && id <= seekOffset + limit; ++id) {
                 common::Row row; row.set("id", id);
                 row.set("name", sql.find("bad_mapping") == std::string::npos ? common::Value{std::string("Ada")} : common::Value{nullptr});
                 rows.addRow(std::move(row));
@@ -121,12 +123,70 @@ int main() {
         }
         options.dialect = common::util::Dialect::Postgres;
         Client client; init(client);
+        {
+            auto seek = sql::select<PageUser>(common::util::Dialect::Postgres).orderByAsc(&PageUser::id);
+            KeysetOptions keyset;
+            keyset.pageSize = 2;
+            auto first = client.queryKeyset<PageUser>(seek, {}, keyset);
+            require(await(client.withOptions({}).queryKeysetAsync<PageUser>(seek, {}, keyset)).ok(),
+                    "operation view accepts braced keyset values");
+            require(first.ok() && first.items.size() == 2 && first.hasNext && first.nextKey == common::Params{std::int64_t{2}},
+                    "first keyset page returns retained last key");
+            auto second = await(client.queryKeysetAsync<PageUser>(seek, first.nextKey, keyset));
+            require(second.ok() && second.items.front().id == 3 && second.nextKey == common::Params{std::int64_t{4}},
+                    "async continuation uses key instead of offset");
+            auto last = client.queryKeyset<PageUser>(seek, second.nextKey, keyset);
+            require(last.ok() && last.items.size() == 1 && !last.hasNext, "keyset final page");
+            require(!seek.buildKeyset({nullptr}).ok() && !seek.buildKeyset({1,2}).ok(), "invalid key values rejected");
+            auto mixed = sql::Builder::select("users").orderBy("name").orderBy("id", sql::SortDirection::Descending)
+                .buildKeyset({std::string("Ada"), std::int64_t{7}});
+            require(mixed.ok() && mixed.statement.params == common::Params{std::string("Ada"),std::string("Ada"),std::int64_t{7}} &&
+                    mixed.statement.sql.find("\"id\" < ?") != std::string::npos, "mixed direction lexicographic predicate");
+            auto duplicate = sql::Builder::select("users").orderBy("id").orderBy("id").buildKeyset();
+            require(!duplicate.ok(), "duplicate key columns rejected");
+            require(!sql::Builder::select("users").columns({"name"}).orderBy("id").buildKeyset().ok(), "key absent from projection rejected");
+        }
         auto page = client.queryPage<PageUser>(builder, options);
         require(page.ok() && page.items.size() == 2 && page.items[0].id == 3 && page.hasNext && !page.total && countCalls == 0,
                 "probe one extra row, no default COUNT");
         options.includeTotal = true;
         page = client.queryPage<PageUser>(plan, options);
         require(page.ok() && page.total == 5 && page.hasNext && page.items.size() == 2, "optional total");
+        {
+            Client sequential; init(sequential);
+            auto sequentialOptions = options;
+            sequentialOptions.execution = PageExecution::Sequential;
+            const int beforeCount = countCalls;
+            hold = true;
+            auto pending = sequential.queryPageAsync<PageUser>(plan, sequentialOptions);
+            waitFor([] { std::lock_guard<std::mutex> lock(tasksMutex); return !tasks.empty(); }, "sequential data started");
+            require(countCalls == beforeCount, "COUNT not submitted before data completes");
+            Client moved(std::move(sequential));
+            flush();
+            auto result = await(std::move(pending));
+            require(result.ok() && result.total == 5 && result.mode == async::ExecutionMode::Native, "sequential completion survives Client move");
+            const int failedBefore = countCalls;
+            auto failed = await(moved.queryPageAsync<PageUser>("SELECT id FROM fail_data ORDER BY id", {}, sequentialOptions));
+            require(!failed.ok() && countCalls == failedBefore, "failed data skips sequential COUNT");
+            Client fallbackSequential; init(fallbackSequential, false);
+            require(await(fallbackSequential.queryPageAsync<PageUser>(plan, sequentialOptions)).ok(), "sequential fallback on one worker");
+            common::OperationOptions nativeOnly;
+            nativeOnly.allowCompatibilityFallback = false;
+            require(await(fallbackSequential.withOptions(nativeOnly).queryPageAsync<PageUser>(plan, sequentialOptions)).status.code ==
+                common::ErrorCode::NotSupported, "sequential policy preserves native-only restriction");
+            Client cancelSequential; init(cancelSequential);
+            hold = true;
+            common::CancellationSource stop;
+            common::OperationOptions budget; budget.cancellation = stop.token();
+            const auto beforeCancelCount = countCalls.load();
+            auto cancelledPage = cancelSequential.withOptions(budget).queryPageAsync<PageUser>(plan, sequentialOptions);
+            waitFor([] { std::lock_guard<std::mutex> lock(tasksMutex); return !tasks.empty(); }, "sequential data held before cancellation");
+            stop.requestCancellation();
+            const auto stopped = await(std::move(cancelledPage));
+            flush();
+            require(stopped.status.code == common::ErrorCode::Cancelled && countCalls == beforeCancelCount,
+                "cancelled sequential data skips COUNT and releases callback state");
+        }
         options.page = 3; page = client.queryPage<PageUser>(plan, options);
         require(page.ok() && page.items.size() == 1 && page.items[0].id == 5 && !page.hasNext, "last page");
         options.page = 4; page = client.queryPage<PageUser>(plan, options);

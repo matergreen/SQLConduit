@@ -6,7 +6,33 @@ description.
 
 ## [Unreleased]
 
-## [1.2.1]
+## [1.3.0]
+
+The cancelled 1.2.1 release is folded into this version. Its Oracle fixes, validation and runtime
+refactoring are retained alongside the new read APIs. This section does not itself publish a release.
+
+### CI and release preparation
+
+- Pin repository checkouts to the triggering commit so queued jobs can still run if a release tag
+  is withdrawn. The cancelled tag had caused macOS checkout to fail before compilation.
+- Install Microsoft-signed SQL Server 2022 LocalDB when missing on the Windows live runner,
+  require that engine version, verify a real ODBC readiness query and retain setup/test diagnostics.
+- Allow bounded additional paired benchmark sampling on noise only, preserving all samples and
+  the original regression/noise thresholds. Stable regressions remain immediate failures.
+- Align CMake, public version macros, Conan, Schema identity, consumer contracts and documentation
+  on 1.3.0. No separate 1.2.1 release is published.
+
+### 1.3: bounded reads and pagination
+
+- Added typed Client/Session `queryBatches<T>` with named/builder overloads, bounded mapping,
+  early stop, row/batch counts and exception-safe cursor cleanup.
+- Added sync/async Keyset pagination over ordinary/member-pointer Builders, mixed-direction
+  predicates and owned continuation values. Ordering tuples must be unique; NULL ordering rows
+  are excluded. No implicit total or snapshot is introduced.
+- Added `PageExecution::Sequential` for completion-chained async data/COUNT queries;
+  concurrent remains the default. Both share budgets and native-only policies.
+- Expanded shared four-driver live tests and added a reproducible UNIX read/page resource probe.
+  See [usage and validation](docs/read_api_1.3.md).
 
 ### Oracle validation and runtime organization
 

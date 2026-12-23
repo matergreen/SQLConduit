@@ -72,7 +72,9 @@ For missing SDK errors the configure output now gives OS-specific installation g
 relevant `*_INCLUDE_DIR`/`*_LIBRARY` variables, and the Core-only alternative. Common remedies:
 
 - macOS: add keg-only Homebrew `mysql-client`, `libpq`, `libpqxx`, and `unixodbc` prefixes to
-  `CMAKE_PREFIX_PATH`.
+  `CMAKE_PREFIX_PATH` before the generic Homebrew prefix. Keep the driver's libpq and libpqxx's
+  libpq dependency identical; mixing a server's libpq with the separate client package can crash.
+  Configure a fresh build directory after changing SDK paths.
 - Linux: install development headers and libraries, not only runtime client command-line tools.
 - Windows: use one architecture/triplet consistently and pass the vcpkg toolchain on the first
   configure of a fresh build directory.

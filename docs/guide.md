@@ -126,7 +126,7 @@ brew install mysql-client libpqxx libpq unixodbc
 # 3) 配置 + 构建（用 brew --prefix 定位头文件与库；分号分隔多个路径）
 mkdir -p build && cd build
 cmake .. \
-  -DCMAKE_PREFIX_PATH="$(brew --prefix);$(brew --prefix mysql-client)" \
+  -DCMAKE_PREFIX_PATH="$(brew --prefix mysql-client);$(brew --prefix libpq);$(brew --prefix libpqxx);$(brew --prefix unixodbc);$(brew --prefix)" \
   -DSQLCONDUIT_ENABLE_MYSQL=ON -DSQLCONDUIT_ENABLE_POSTGRES=ON -DSQLCONDUIT_ENABLE_ODBC=ON
 # 启用 Oracle（Instant Client 解压后的目录）：
 #   -DSQLCONDUIT_ENABLE_ORACLE=ON -DOCI_INCLUDE_DIR=.../sdk/include -DOCI_LIBRARY=.../libclntsh.dylib
@@ -134,6 +134,8 @@ cmake --build . -j"$(sysctl -n hw.ncpu)"
 
 ```
 
+> 客户端包前缀必须放在 Homebrew 通用前缀之前；后者可能指向另一个 PostgreSQL 服务端自带的 libpq。驱动与 libpqxx 必须加载同一套 libpq，混用可能导致段错误。调整路径后应使用全新的构建目录，避免旧 CMake 缓存继续引用其他版本。
+>
 > 只启用部分驱动时，删掉对应 `-DSQLCONDUIT_ENABLE_*` 并去掉 `CMAKE_PREFIX_PATH` 里未安装的包（未安装的 `brew --prefix <pkg>` 会报错）；核心层不需要任何客户端库，可直接 `cmake ..` 构建。
 
 运行测试（可选，mock 驱动、无需真实数据库）：

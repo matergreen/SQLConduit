@@ -127,7 +127,7 @@ brew install mysql-client libpqxx libpq unixodbc
 # 3) Configure + build (use brew --prefix to locate headers/libs; separate paths with ';')
 mkdir -p build && cd build
 cmake .. \
-  -DCMAKE_PREFIX_PATH="$(brew --prefix);$(brew --prefix mysql-client)" \
+  -DCMAKE_PREFIX_PATH="$(brew --prefix mysql-client);$(brew --prefix libpq);$(brew --prefix libpqxx);$(brew --prefix unixodbc);$(brew --prefix)" \
   -DSQLCONDUIT_ENABLE_MYSQL=ON -DSQLCONDUIT_ENABLE_POSTGRES=ON -DSQLCONDUIT_ENABLE_ODBC=ON
 # Enable Oracle (directory where Instant Client was extracted):
 #   -DSQLCONDUIT_ENABLE_ORACLE=ON -DOCI_INCLUDE_DIR=.../sdk/include -DOCI_LIBRARY=.../libclntsh.dylib
@@ -135,6 +135,8 @@ cmake --build . -j"$(sysctl -n hw.ncpu)"
 
 ```
 
+> Place client prefixes before the generic Homebrew prefix, which may point at a PostgreSQL server's separate libpq. The driver and libpqxx must load the same libpq; mixing clients can cause segmentation faults. Use a fresh build directory after changing paths so cached CMake entries cannot retain another version.
+>
 > When enabling only some drivers, drop the corresponding `-DSQLCONDUIT_ENABLE_*` and remove any uninstalled package from `CMAKE_PREFIX_PATH` (an uninstalled `brew --prefix <pkg>` errors out); the core layer needs no client library and builds with a plain `cmake ..`.
 
 Run the tests (optional, mock driver, no real database needed):

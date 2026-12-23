@@ -19,6 +19,10 @@ refactoring are retained alongside the new read APIs. This section does not itse
   require that engine version, verify a real ODBC readiness query and retain setup/test diagnostics.
 - Allow bounded additional paired benchmark sampling on noise only, preserving all samples and
   the original regression/noise thresholds. Stable regressions remain immediate failures.
+- Synchronize contention benchmark workers and scale latency samples with the requested iterations
+  to reduce startup and short-run sampling noise without relaxing the performance gate.
+- Prioritize Homebrew client prefixes and verify macOS PostgreSQL linkage so the executable and
+  libpqxx cannot mix the server's libpq with a separate client library.
 - Align CMake, public version macros, Conan, Schema identity, consumer contracts and documentation
   on 1.3.0. No separate 1.2.1 release is published.
 

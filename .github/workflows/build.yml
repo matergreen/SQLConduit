@@ -43,7 +43,7 @@ jobs:
           - { os: ubuntu-24.04-arm, pkg: linux-aarch64-gcc,  drivers: 'ON',  tests: true,
               cc: gcc,   cxx: g++ }
 
-          - { os: macos-15,         pkg: macos-arm64-clang,  drivers: 'ON',  tests: true,
+          - { os: macos-26,         pkg: macos-arm64-clang,  drivers: 'ON',  tests: true,
               cc: clang, cxx: clang++ }
 
           - { os: windows-latest,   pkg: windows-x86_64-msvc, drivers: 'OFF', tests: true }
@@ -508,7 +508,7 @@ jobs:
 
   integration-macos:
     name: live macOS MySQL + PostgreSQL
-    runs-on: macos-15
+    runs-on: macos-26
     env:
       SQLCONDUIT_TEST_MYSQL_HOST: 127.0.0.1
       SQLCONDUIT_TEST_MYSQL_PORT: 53306
@@ -572,9 +572,14 @@ jobs:
       - name: Start isolated SQL Server LocalDB
         shell: pwsh
         run: |
+          $ErrorActionPreference = 'Stop'
           $local = Get-ChildItem 'C:\Program Files\Microsoft SQL Server' -Filter SqlLocalDB.exe -Recurse |
             Sort-Object FullName -Descending | Select-Object -First 1
+          $sql2022 = 'C:\Program Files\Microsoft SQL Server\160\Tools\Binn\SqlLocalDB.exe'
+          if (Test-Path $sql2022) { $local = Get-Item $sql2022 }
           if (-not $local) { throw 'SQL Server LocalDB runtime is required' }
+          Write-Host "LocalDB executable: $($local.FullName)"
+          & $local.FullName versions
           & $local.FullName create SQLConduitCI
           if ($LASTEXITCODE -ne 0) { throw 'LocalDB create failed' }
           & $local.FullName start SQLConduitCI
@@ -585,6 +590,13 @@ jobs:
           if (-not $driver) { throw 'Microsoft ODBC Driver 17/18 is required' }
           "SQLCONDUIT_TEST_ODBC_DRIVER=$($driver.Name)" >> $env:GITHUB_ENV
           "SQLCONDUIT_TEST_ODBC_CONNECTION_STRING=DRIVER={$($driver.Name)};SERVER=(localdb)\SQLConduitCI;DATABASE=master;Trusted_Connection=yes;Encrypt=no;" >> $env:GITHUB_ENV
+      - name: Preserve LocalDB startup diagnostics
+        if: failure()
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f
+        with:
+          name: windows-localdb-startup-logs
+          path: ${{ env.LOCALAPPDATA }}/Microsoft/Microsoft SQL Server Local DB/Instances/SQLConduitCI/error.log
+          if-no-files-found: warn
       - name: Build and run complete ODBC suite
         shell: pwsh
         run: |

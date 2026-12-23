@@ -27,7 +27,7 @@ The release gate builds and tests the following host/toolchain combinations:
 | --- | --- | --- |
 | Ubuntu 24.04 x86-64 | GCC and Clang | GCC archive |
 | Ubuntu 24.04 arm64 | GCC | arm64 archive |
-| macOS 15 arm64 | Apple Clang | arm64 archive |
+| macOS 26 arm64 | Apple Clang | arm64 archive |
 | Windows x64 | Visual Studio 2022 / MSVC | x64 archive |
 
 Other C++17 platforms and newer compatible toolchains are best effort. SQLConduit ships static

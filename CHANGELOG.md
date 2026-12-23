@@ -10,7 +10,9 @@ description.
 
 ### Oracle validation and runtime organization
 
-- Migrated macOS build and live integration gates to the supported macOS 15 runner image.
+- Migrated macOS build and live integration gates to the supported macOS 26 runner image.
+- Prefer the SQL Server 2022 LocalDB executable for Windows live integration and retain
+  startup diagnostics when the hosted database cannot start.
 
 - Fixed Oracle autocommit outside explicit transactions for ordinary/prepared writes,
   generated keys, routine calls, multiple results and native asynchronous writes.
